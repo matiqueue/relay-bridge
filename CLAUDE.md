@@ -44,8 +44,11 @@ npm run skill:install      # links skills/relay-bridge into ~/.claude/skills (te
   strictly; if a requested alias is missing from `agy models` (e.g. only `hydrogen` is available), `resolveModel` falls
   back to an available alias and logs a warning on the task. `argon` is retired: never re-add it, and never map an old
   record's alias to another model silently (`RETIRED_MODEL_ALIASES` only names the successor in errors).
-- **Policy regexes are RE2** (the CLI is a native binary): no lookahead, no backreferences. `test/policy.test.ts`
-  checks the deny list against real command lines — extend it with every rule you add.
+- **Policy regexes use the CLI's word syntax** (`src/providers/antigravity/command-rules.ts`): the pattern is split on
+  spaces, each part is an anchored RE2 expression for one word (no lookahead, no backreferences), the parts match a
+  prefix of the command's words, and backslash escapes do not work (`\s`, `\b` make a rule that never matches). Build
+  rules with `wordsRule`/`wordAnywhereAfter`, start them with the literal command, and extend `test/policy.test.ts`
+  (it emulates the CLI's matching) with real command lines for every rule you add.
 - **A finished record is written once**, with status, report and verification together (`finalize` in
   `src/tasks/manager.ts`): readers that see a finished status must see everything.
 - Provider-specific code stays under `src/providers/<id>/`; the task manager and the tools are provider-neutral.
