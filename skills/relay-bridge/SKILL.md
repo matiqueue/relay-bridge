@@ -115,7 +115,8 @@ touched, so you can keep working in the same repository.
   `flow/<type>/<nnn>-<description>`), open the issue first the repository's way. Never invent issue numbers.
 - `base_ref`: where to start (default: the repository's current branch — often you want `dev` or `main` explicitly).
 - `commit` (default true), `push` (default false: only the task branch), `open_pull_request` (needs push: a **draft**
-  pull request to `pull_request_base`, default `base_ref`; the agent never merges).
+  pull request to `pull_request_base`, default `base_ref`; the agent may later edit its title, description and labels,
+  never another pull request, and never merges).
 - Integration branches (`main`, `master`, `dev`, `develop`, `prod`, `production`, `staging`, `release`, `trunk`) are
   refused as task branches.
 
@@ -155,7 +156,8 @@ each other — the conflict appears only when you integrate. Run dependent work 
 
 The policy blocks: merging pull requests; pushing to integration branches; force-pushing; deleting or renaming
 branches and tags; `git reset --hard`, `git clean` and history rewriting; `gh pr merge`, `gh pr review`, `gh api`,
-repository settings, secrets and releases; publishing packages; `sudo` and global configuration; writing outside its
+editing other pull requests (or the base, reviewers and assignees of its own), repository settings, secrets and
+releases; publishing packages; `sudo` and global configuration; writing outside its
 workspace (your checkout and `reference_directories` included); pushing or opening a pull request unless the task
 allows it. It must not change the established architecture: when that is needed, it reports a blocker.
 

@@ -314,10 +314,11 @@ destructive git operations was verified with 1.5.15, and its word-syntax push ru
   same on every account (Antigravity's `auto` mode is not available on all accounts).
 - **No live input.** If the agent stops to ask a question, the task ends as `awaiting_input`; answer it with
   `request_task_revision`.
-- **Approvals end a turn.** In headless mode a command that needs approval is denied and, in Antigravity CLI 1.5.15,
-  ends the agent's turn; a turn can also end before the agent's final answer. Relay Bridge then resumes the
-  conversation and asks the agent to finish and report (twice at most) — an agent that really needs a denied command
-  reports it as a blocker.
+- **Approvals end a turn.** In headless mode a command that needs approval is denied and ends the agent's turn
+  (Antigravity CLI 1.5.15 to 1.5.19); a turn can also end before the agent's final answer. The brief tells agents how to
+  write command lines that the policy can approve (see [docs/security.md](docs/security.md)); when a turn still ends,
+  Relay Bridge resumes the conversation and asks the agent to finish and report (twice at most) — an agent that really
+  needs a denied command reports it as a blocker.
 - **Quota.** Runs use your plan's Antigravity quota; heavy parallel use can exhaust it (the task then fails with the
   CLI's message).
 - **Read-only is enforced by the sandbox, not by Relay Bridge.** After a read-only task, Relay Bridge reports any
