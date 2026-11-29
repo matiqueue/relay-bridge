@@ -3,7 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { toRelayError } from "./errors.js";
 import type { ProviderRegistry } from "./providers/registry.js";
-import { DEFAULT_MODEL_ALIAS, EFFORTS, MODEL_ALIASES } from "./providers/types.js";
+import { DEFAULT_MODEL_ALIAS, EFFORTS, MODEL_ALIASES, type ModelAlias } from "./providers/types.js";
 import type { TaskManager } from "./tasks/manager.js";
 import type { TaskStore } from "./tasks/store.js";
 import { TASK_STATUSES } from "./tasks/types.js";
@@ -44,6 +44,15 @@ Workflow: list_available_models once per session → delegate_task (returns a ta
 Models: "hydrogen" for fast, routine, low-latency work; "neon" (default) for everyday complex work and standard coding; "carbon" for the hardest problems (deep reasoning, architecture planning, long verification). No other model is ever used. Pick the model and the effort per task.
 You stay responsible for architecture, review and integration: delegated agents never merge, never push to integration branches and never force-push.`;
 
+/** When to choose which alias; typed per alias, so a new alias cannot ship without guidance. */
+const MODEL_GUIDANCE: Readonly<Record<ModelAlias, string>> = {
+  hydrogen:
+    "Fast, routine work and operations that need low latency: mechanical or repetitive edits, renames, formatting, version bumps, small fixes with a known cause, quick read-only lookups and summaries. Usually low/medium. Move to neon when the task turns out to need real design or debugging.",
+  neon: "Default. Everyday complex work and standard coding: features, components, endpoints, refactors, tests, typical bugs, docs, configuration analysis, migrations. low/medium for simple work, medium/high for typical work, high/xhigh for harder implementations across many files.",
+  carbon:
+    "The hardest problems: deep reasoning, architecture planning, complex bugs (concurrency, hard-to-reproduce failures), intricate algorithms, long verification and demanding code review. Usually high (its highest level). Reserve it for work neon cannot do well: quota is shared.",
+};
+
 export function createServer(manager: TaskManager, store: TaskStore, providers: ProviderRegistry): McpServer {
   const server = new McpServer({ name: "relay-bridge", version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
 
@@ -69,6 +78,7 @@ export function createServer(manager: TaskManager, store: TaskStore, providers: 
             checked_at: d.checkedAt,
             models: Object.values(d.aliases).map((a) => ({
               alias: a.alias,
+              vendor: a.vendor,
               available: a.available,
               family: a.family,
               efforts: a.efforts,
@@ -77,13 +87,7 @@ export function createServer(manager: TaskManager, store: TaskStore, providers: 
             })),
             other_models_on_account_not_used: d.otherModels.length,
           })),
-          guidance: {
-            hydrogen:
-              "Fast, routine work and operations that need low latency: mechanical or repetitive edits, renames, formatting, version bumps, small fixes with a known cause, quick read-only lookups and summaries. Usually low/medium. Move to neon when the task turns out to need real design or debugging.",
-            neon: "Default. Everyday complex work and standard coding: features, components, endpoints, refactors, tests, typical bugs, docs, configuration analysis, migrations. low/medium for simple work, medium/high for typical work, high/xhigh for harder implementations across many files.",
-            carbon:
-              "The hardest problems: deep reasoning, architecture planning, complex bugs (concurrency, hard-to-reproduce failures), intricate algorithms, long verification and demanding code review. Usually high (its highest level). Reserve it for work neon cannot do well: quota is shared.",
-          },
+          guidance: MODEL_GUIDANCE,
         };
       }),
   );

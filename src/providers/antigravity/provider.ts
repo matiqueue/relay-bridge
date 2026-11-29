@@ -17,17 +17,12 @@ import {
   type RunHandle,
   type RunSpec,
 } from "../types.js";
+import { MODEL_CATALOG } from "./catalog.js";
 import { parseAgyEventLine } from "./events.js";
 import { effortRank, otherModels, parseEffortProbe, parseModelList, resolveAlias } from "./models.js";
 import { buildSessionSettings } from "./policy.js";
 
 const AUTH_HINT = /auth|sign[ -]?in|log[ -]?in|credential|unauthori[sz]ed|401/i;
-
-const FALLBACK_ORDER: Readonly<Record<ModelAlias, readonly ModelAlias[]>> = {
-  carbon: ["neon", "hydrogen"],
-  neon: ["hydrogen", "carbon"],
-  hydrogen: ["neon", "carbon"],
-};
 
 function pickFallbackEffort(resolution: AliasResolution, requested: Effort) {
   const exact = resolution.variants.find((v) => v.effort === requested);
@@ -174,7 +169,7 @@ export class AntigravityProvider implements AgentProvider {
     const description = await this.describe();
     const resolution = description.aliases[alias];
     if (!resolution.available) {
-      for (const fallbackAlias of FALLBACK_ORDER[alias]) {
+      for (const fallbackAlias of MODEL_CATALOG[alias].fallbacks) {
         const fallback = description.aliases[fallbackAlias];
         const fallbackVariant = fallback.available ? pickFallbackEffort(fallback, effort) : undefined;
         if (fallback.available && fallbackVariant) {

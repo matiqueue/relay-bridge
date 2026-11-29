@@ -40,6 +40,8 @@ export interface ModelVariant {
 
 export interface AliasResolution {
   readonly alias: ModelAlias;
+  /** Who makes the models behind the alias, e.g. "Gemini" (known even when the alias is unavailable). */
+  readonly vendor: string;
   readonly available: boolean;
   /** Display name of the model family the alias resolved to, e.g. "Gemini 4 Neon" or "Gemini 4 Carbon". */
   readonly family: string | undefined;
@@ -135,7 +137,10 @@ export interface AgentProvider {
   readonly id: string;
   readonly displayName: string;
   describe(options?: { readonly refresh?: boolean }): Promise<ProviderDescription>;
-  /** Throws MODEL_UNAVAILABLE or EFFORT_UNSUPPORTED; never substitutes another model. */
+  /**
+   * Throws MODEL_UNAVAILABLE or EFFORT_UNSUPPORTED. When the alias is missing from the account, it may resolve to
+   * another alias of the same vendor and says so in `fallbackFrom`; it never switches vendors.
+   */
   resolveModel(alias: ModelAlias, effort: Effort): Promise<ResolvedModel>;
   start(spec: RunSpec): Promise<RunHandle>;
   parseEventLine(line: string): ProviderEvent | undefined;
