@@ -208,6 +208,12 @@ To inspect local usage across models, sessions/tasks, projects and days without 
 `npm run stats` (or `relay-stats [summary|tasks|models|projects|daily|full|<task-id>] [today|7d|24h|2w] [-m …] [-s …] [-p …] [--sort …] [--json]`;
 inside Claude Code, `!relay-stats` runs it locally in the shell).
 
+Tokens are what each task's own runs used, input read from the prompt cache shown apart: a revision that resumes a
+conversation is not charged its parent's tokens again. The real currency is the quota, though: Antigravity bills it per
+pool (Gemini, and Claude and GPT) in proportion to the cost of the tokens. Relay Bridge reads the pool's weekly limit
+before and after every task (`agy -p /usage`, no model call), so `relay-stats` and `get_agent_result` show the share
+of a weekly limit a task used — exactly for tasks that had their pool to themselves, marked when others ran alongside.
+
 ## Worktrees and branches
 
 - A `modify` task gets its own worktree under `~/.relay-bridge/worktrees/<repo>-<task-id>` on a new branch

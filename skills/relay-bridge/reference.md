@@ -73,7 +73,9 @@ question: answer it with `request_task_revision`).
   `new_commits_in_this_run`, `files_changed`, `uncommitted_changes`, `pushed`, `upstream`, `ahead_of_upstream`,
   `pull_request`, `original_checkout_changes`, `report_mismatches`, `review_hint`.
 - `verified` (read-only tasks) — `repository_checked`, `changed_paths_during_task`, `head_moved`, `note`.
-- `outcome` — `cli_status`, `finished_reason`, `exit_code`, `error`, `usage`, and `response` when there is no report.
+- `outcome` — `cli_status`, `finished_reason`, `exit_code`, `error`, `usage` (what this task's own runs used, with
+  `cacheReadTokens`), `quota_used` (`pool`, `weekly_limit_pct`, `shared_with_tasks`: the share of the pool's weekly
+  limit, exact when `shared_with_tasks` is 0), and `response` when there is no report.
 - `workspace`, `conversation_id`, `permission_denials`, `warnings`.
 
 ## `request_task_revision`

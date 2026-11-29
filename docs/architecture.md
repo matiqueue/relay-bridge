@@ -15,6 +15,7 @@ src/
 │   ├── manager.ts            lifecycle: validate, isolate, queue, run, supervise, finalize, revise, cancel
 │   ├── store.ts              task directories, atomic writes, the supervision lock
 │   ├── verify.ts             git facts after a run; read-only after-check
+│   ├── cost.ts               a task's own usage and its share of the quota pool
 │   ├── views.ts              what the tools return
 │   └── types.ts              the task record
 ├── providers/
@@ -24,7 +25,8 @@ src/
 │       ├── provider.ts       agy: discovery, effort probe, starting a detached run
 │       ├── catalog.ts        which model family each alias means (vendor, family, fallbacks)
 │       ├── models.ts         `agy models` → the catalog's aliases (one generic matcher, no hardcoded ids)
-│       ├── events.ts         stream-json → normalised events; log compaction
+│       ├── events.ts         stream-json → normalised events (per-step usage); log compaction
+│       ├── quota.ts          `agy -p /usage` → quota pools mapped to the aliases
 │       └── policy.ts         the per-run permission policy (allow/deny rules, sandbox settings)
 ├── prompt/
 │   ├── brief.ts              the brief every agent receives
@@ -100,6 +102,21 @@ the PID in it is gone). Every instance's supervisor scans for tasks whose holder
 Agents are started detached, with their output going to files rather than pipes, so they survive the end of the
 session that started them. A queued task is started by the instance that holds its lock; the concurrency limit counts
 running tasks in the shared store.
+
+## What a task cost
+
+Two measurements, both written in the single finalize write:
+
+- **Tokens.** Every finished model step in the stream carries its own usage; the task adds them up over its runs
+  (`progress.usage`, `outcome.usage`, with `cacheReadTokens`). The CLI's result is not used for that: for a resumed
+  conversation it reports the conversation's running total (confirmed with CLI 1.5.19), which is kept as
+  `outcome.conversationUsage` when it differs. Records written before 0.3 kept that running total; `relay-stats`
+  subtracts the parent's total from such a revision.
+- **Quota.** `readQuota()` asks `agy -p /usage --output-format json`, which answers locally without a model call, and
+  maps each pool to the aliases whose families its description lists. The task's pool is read before its first run
+  and after its last (`quota.atStart`, `quota.atFinish`), with the number of other tasks of that pool that ran in
+  between (`overlappingTasks`). The weekly window's difference is the task's share of a weekly limit when no other
+  task overlapped; when the window reset in between, nothing is claimed.
 
 ## Revisions
 
