@@ -10,7 +10,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const args = process.argv.slice(2);
@@ -76,6 +76,50 @@ if (prompt === undefined) {
 
 const model = flag("--model") ?? "gemini-4-neon-medium";
 
+// `agy -p /usage`, answered locally like the real CLI. FAKE_AGY_QUOTA_FILE holds the Gemini pool's remaining weekly
+// fraction (default 1); every model run takes 0.02 of it, so a task's start and finish differ
+const quotaFile = process.env.FAKE_AGY_QUOTA_FILE;
+const geminiRemaining = () => (quotaFile && existsSync(quotaFile) ? Number(readFileSync(quotaFile, "utf8")) : 1);
+if (prompt === "/usage") {
+  const bucket = (id, window, remaining_fraction) => ({
+    id,
+    name: window,
+    window,
+    remaining_fraction,
+    reset_time: "2026-12-03T08:04:12Z",
+  });
+  emit({
+    conversation_id: "",
+    status: "SUCCESS",
+    response: "",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            description:
+              "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini 4 Hydrogen, Orchestrator (Neon)",
+            buckets: [bucket("gemini-weekly", "weekly", geminiRemaining()), bucket("gemini-5h", "5h", 1)],
+          },
+          {
+            name: "Claude and GPT models",
+            description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5, GPT-OSS 120B",
+            buckets: [
+              { id: "3p-weekly", window: "weekly", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+              { id: "3p-5h", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  process.exit(0);
+}
+if (quotaFile && prompt !== "/effort" && model.startsWith("gemini-")) {
+  writeFileSync(quotaFile, String(Math.max(0, geminiRemaining() - 0.02)));
+}
+
 if (prompt === "/effort") {
   const available = /carbon|argon/.test(model) ? ["low", "medium", "high"] : ["low", "medium", "high", "xhigh"];
   const current = model.split("-").pop();
@@ -117,10 +161,27 @@ const conversationId =
   resume ?? (markers.some((m) => m[1] === "conv" && m[2] === "missing") ? `missing-${randomUUID()}` : randomUUID());
 
 let step = 0;
-const usage = { input_tokens: 1200, output_tokens: 80, thinking_tokens: 40, cache_read_tokens: 0, total_tokens: 1280 };
+// One model step's usage. Like CLI 1.5.19, the result of a resumed conversation reports the conversation's running
+// total (here: a previous turn of 100 000 input tokens on top), while the steps report only this run
+const usage = {
+  input_tokens: 1200,
+  output_tokens: 80,
+  thinking_tokens: 40,
+  cache_read_tokens: 3000,
+  total_tokens: 1280,
+};
+const conversationUsage = resume
+  ? { ...usage, input_tokens: usage.input_tokens + 100_000, total_tokens: usage.total_tokens + 100_000 }
+  : usage;
 const result = (fields) => ({
   event: "result",
-  result: { conversation_id: conversationId, num_turns: resume ? 2 : 1, duration_seconds: 0.4, usage, ...fields },
+  result: {
+    conversation_id: conversationId,
+    num_turns: resume ? 2 : 1,
+    duration_seconds: 0.4,
+    usage: conversationUsage,
+    ...fields,
+  },
 });
 const tool = (name, parameters, output, error) =>
   emit({
@@ -191,6 +252,7 @@ const succeed = (structured) => {
       state: "DONE",
       step_type: "agent_response",
       text_delta: "it. Done.",
+      usage,
     },
   });
   emit(result({ status: "SUCCESS", response: `${JSON.stringify(structured)}\n`, structured_output: structured }));

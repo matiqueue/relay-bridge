@@ -31,6 +31,7 @@ function usage(value: unknown): TokenUsage | undefined {
     inputTokens: num(u.input_tokens) ?? 0,
     outputTokens: num(u.output_tokens) ?? 0,
     thinkingTokens: num(u.thinking_tokens) ?? 0,
+    cacheReadTokens: num(u.cache_read_tokens) ?? 0,
     totalTokens: num(u.total_tokens) ?? 0,
   };
 }
@@ -109,6 +110,8 @@ export function parseAgyEventLine(line: string): ProviderEvent | undefined {
       toolError: toolError ? truncate(redact(toolError), 500) : undefined,
       textDelta: str(step.text_delta),
       permissionDenied: toolInfo ? permissionDenial(toolError, output) : undefined,
+      // A finished model step carries its own usage; the result's usage covers the whole conversation (CLI 1.5.19)
+      usage: str(step.state) === "DONE" ? usage(step.usage) : undefined,
     };
   }
 
