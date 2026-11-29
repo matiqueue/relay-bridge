@@ -28,11 +28,13 @@ async function main(): Promise<number> {
 
   if (options.taskId) {
     const record = await store.get(options.taskId);
+    // An older revision's usage is told apart from its parent's conversation total with the parent's record
+    const parent = record.revisionOf ? await store.get(record.revisionOf).catch(() => undefined) : undefined;
     if (options.json) {
-      const stats = computeStats([record]);
-      process.stdout.write(`${JSON.stringify(stats.tasks[0] ?? null, null, 2)}\n`);
+      const stats = computeStats(parent ? [record, parent] : [record]);
+      process.stdout.write(`${JSON.stringify(stats.tasks.find((t) => t.id === record.id) ?? null, null, 2)}\n`);
     } else {
-      process.stdout.write(formatTaskDetail(record, VERSION));
+      process.stdout.write(formatTaskDetail(record, VERSION, parent));
     }
     return 0;
   }
