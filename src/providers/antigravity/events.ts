@@ -64,15 +64,16 @@ export function summarizeTool(name: string | undefined, parameters: unknown): st
   return name;
 }
 
-const DENIAL = /permission (?:check failed|denied)[^\n]*|Matches user-configured deny rule[^\n]*|soft-denied[^\n]*/i;
+/**
+ * The CLI's own words when its permission check stops a tool: "permission check failed for unsandboxed "…": user
+ * denied permission …" or "… Matches user-configured deny rule." (1.5.19 sends them as the tool's error). A command's
+ * output is never read here: "Permission denied" from the OS, a test or a docker socket is not a policy decision.
+ */
+const DENIAL = /permission check failed[^\n]*|Matches user-configured deny rule[^\n]*|soft-denied[^\n]*/i;
 
-function permissionDenial(...texts: (string | undefined)[]): string | undefined {
-  for (const text of texts) {
-    if (!text) continue;
-    const match = DENIAL.exec(text);
-    if (match) return truncate(redact(match[0]), 300);
-  }
-  return undefined;
+function permissionDenial(toolError: string | undefined): string | undefined {
+  const match = toolError ? DENIAL.exec(toolError) : null;
+  return match ? truncate(redact(match[0]), 300) : undefined;
 }
 
 export function parseAgyEventLine(line: string): ProviderEvent | undefined {
@@ -99,7 +100,6 @@ export function parseAgyEventLine(line: string): ProviderEvent | undefined {
     const toolName = str(step.tool_name) ?? str(toolInfo?.name);
     const errorObj = obj(toolInfo?.error);
     const toolError = str(errorObj?.message) ?? str(toolInfo?.error);
-    const output = str(toolInfo?.output);
     return {
       kind: "step",
       index: num(step.step_index) ?? -1,
@@ -109,7 +109,7 @@ export function parseAgyEventLine(line: string): ProviderEvent | undefined {
       toolSummary: toolInfo ? summarizeTool(toolName, toolInfo.parameters) : undefined,
       toolError: toolError ? truncate(redact(toolError), 500) : undefined,
       textDelta: str(step.text_delta),
-      permissionDenied: toolInfo ? permissionDenial(toolError, output) : undefined,
+      permissionDenied: toolInfo ? permissionDenial(toolError) : undefined,
       // A finished model step carries its own usage; the result's usage covers the whole conversation (CLI 1.5.19)
       usage: str(step.state) === "DONE" ? usage(step.usage) : undefined,
     };

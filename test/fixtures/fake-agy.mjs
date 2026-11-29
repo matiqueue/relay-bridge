@@ -320,11 +320,13 @@ switch (scenario) {
     break;
   }
   case "autodeny": {
-    // agy 1.5.15: a command needing approval in headless mode ends the turn with SUCCESS and no response
+    // agy 1.5.15+: a command needing approval in headless mode ends the turn with SUCCESS and no response; 1.5.19
+    // reports the denial as the tool's error
     tool(
       "run_command",
       { CommandLine: "touch /somewhere/file" },
-      'permission check failed for command "touch /somewhere/file": user denied permission to run command:',
+      undefined,
+      'permission check failed for unsandboxed "touch /somewhere/file": user denied permission to run command:',
     );
     emit(result({ status: "SUCCESS", response: "" }));
     process.stderr.write(
