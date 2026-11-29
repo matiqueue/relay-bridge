@@ -1,9 +1,12 @@
 import path from "node:path";
 import { PROTECTED_BRANCHES } from "../../security/paths.js";
 import type { AgentPolicy, ExecutionMode } from "../types.js";
+import { oneOf, wordAnywhereAfter, wordsRule } from "./command-rules.js";
 
 /**
- * Regular expressions here are matched by the CLI (a Go binary, RE2 syntax): no lookahead or backreferences.
+ * Regex rules are written in the CLI's word syntax (`command-rules.ts`): one anchored expression per word, matched as
+ * a prefix of the command's words, no backslash escapes. The CLI is a Go binary, so the expressions are RE2: no
+ * lookahead or backreferences either.
  *
  * The permission policy of one delegated run, in Antigravity's `action(target)` rule syntax
  * (antigravity.google/docs/permissions). It is passed with `--settings` and applies to that run only: the user's
@@ -106,15 +109,43 @@ const ALWAYS_DENIED_COMMANDS = [
   "crontab",
 ];
 
-const ALWAYS_DENIED_REGEX = [
-  // Force or deleting refspecs wherever the flag sits: `git push origin x --force`, `+x`, `:x`
-  String.raw`git\s+push\b.*\s(--force\b|--force-with-lease\b|-f\b|--mirror\b|--all\b|--delete\b|-d\b|--prune\b|\+\S|:\S)`,
-  // Pushing to an integration branch
-  String.raw`git\s+push\b.*\s(\S+:)?(refs/heads/)?(${PROTECTED_BRANCHES.filter((b) => b !== "HEAD").join("|")})(\s|$)`,
-  // Deleting from the filesystem root or the home directory
-  String.raw`\brm\s+(-[a-zA-Z]*\s+)*(/|~|\$HOME)(\s|/\s|$)`,
-  // Piping a download into a shell
-  String.raw`\b(curl|wget)\b.*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b`,
+/** `git <subcommand>`, also behind `-C <dir>` or `-c <name=value>`. */
+function gitHeads(subcommand?: string): string[][] {
+  const tail = subcommand ? [subcommand] : [];
+  return [
+    ["git", ...tail],
+    ["git", "-C", ".*", ...tail],
+    ["git", "-c", ".*", ...tail],
+    ["git", "-C", ".*", "-c", ".*", ...tail],
+  ];
+}
+
+/** A push argument that forces, deletes or pushes more than the task's branch: a flag, `+refspec` or `:refspec`. */
+const DESTRUCTIVE_PUSH_ARGUMENT = oneOf([
+  "--force",
+  "--force-with-lease(=.*)?",
+  "--force-if-includes",
+  "--mirror",
+  "--all",
+  "--delete",
+  "--prune",
+  "-[a-zA-Z]*[fd][a-zA-Z]*",
+  "[+].*",
+  ":.*",
+]);
+
+/** A push destination that is an integration branch: `main`, `HEAD:main`, `x:refs/heads/dev`. */
+const PROTECTED_PUSH_ARGUMENT = `(.*:)?(refs/heads/)?${oneOf(PROTECTED_BRANCHES.filter((b) => b !== "HEAD"))}`;
+
+/** The filesystem root or the home directory as an `rm` target. */
+const ROOT_OR_HOME = oneOf(["/", "/[*]", "~", "~/", "~/[*]", "[$]HOME", "[$]HOME/", "[$]HOME/[*]"]);
+
+// Piping a download into a shell cannot be written in the word syntax (each command of a pipe is checked on its own):
+// the sandbox confines it instead (network limited to the registry hosts, writes to the workspace)
+const ALWAYS_DENIED_WORD_RULES = [
+  ...gitHeads("push").flatMap((head) => wordAnywhereAfter(head, DESTRUCTIVE_PUSH_ARGUMENT)),
+  ...gitHeads("push").flatMap((head) => wordAnywhereAfter(head, PROTECTED_PUSH_ARGUMENT)),
+  ...wordAnywhereAfter(["rm"], ROOT_OR_HOME),
 ];
 
 const MODIFY_ALLOWED_COMMANDS = [
@@ -149,18 +180,50 @@ const READ_ONLY_ALLOWED_COMMANDS = [
   "gh repo view",
 ];
 
-const READ_ONLY_DENIED_REGEX = [
-  String.raw`--output(=|\s)`,
-  String.raw`\bfind\b.*\s-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)\b`,
-  String.raw`\bgit\s+(commit|push|merge|rebase|reset|checkout|switch|restore|stash|cherry-pick|revert|tag|am|apply|clean|rm|mv|add|worktree|init|clone|fetch|pull|gc|prune|notes|update-index|update-ref)\b`,
+const GIT_WRITING_SUBCOMMANDS = oneOf([
+  "commit",
+  "push",
+  "merge",
+  "rebase",
+  "reset",
+  "checkout",
+  "switch",
+  "restore",
+  "stash",
+  "cherry-pick",
+  "revert",
+  "tag",
+  "am",
+  "apply",
+  "clean",
+  "rm",
+  "mv",
+  "add",
+  "worktree",
+  "init",
+  "clone",
+  "fetch",
+  "pull",
+  "gc",
+  "prune",
+  "notes",
+  "update-index",
+  "update-ref",
+]);
+
+const READ_ONLY_DENIED_WORD_RULES = [
+  // `git log --output=<file>` and friends write a file wherever they are told to. Every rule starts with the literal
+  // command: rules whose first word is a pattern were not confirmed to work with the CLI
+  ...gitHeads().flatMap((head) => wordAnywhereAfter(head, "--output(=.*)?")),
+  ...wordAnywhereAfter(["find"], "-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)"),
+  ...gitHeads().map((head) => wordsRule(...head, GIT_WRITING_SUBCOMMANDS)),
 ];
 
 const command = (prefix: string) => `command(${prefix})`;
-const regex = (pattern: string) => `command(regex:${pattern})`;
 
 export function buildPolicy(input: PolicyInput): AgentPolicy {
   const allow: string[] = [];
-  const deny: string[] = [...ALWAYS_DENIED_COMMANDS.map(command), ...ALWAYS_DENIED_REGEX.map(regex)];
+  const deny: string[] = [...ALWAYS_DENIED_COMMANDS.map(command), ...ALWAYS_DENIED_WORD_RULES];
 
   for (const configPath of input.gitConfigPaths) allow.push(`read_file(${configPath})`);
   if (input.temporaryDirectory) allow.push(`write_file(${input.temporaryDirectory})`);
@@ -179,7 +242,7 @@ export function buildPolicy(input: PolicyInput): AgentPolicy {
     allow.push(`read_file(${input.repository})`);
     deny.push(`write_file(${input.repository})`);
     allow.push(...READ_ONLY_ALLOWED_COMMANDS.map(command));
-    deny.push(...READ_ONLY_DENIED_REGEX.map(regex));
+    deny.push(...READ_ONLY_DENIED_WORD_RULES);
     return { allow: unique(allow), deny: unique(deny) };
   }
 

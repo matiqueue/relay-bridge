@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ARGUMENT_POSITIONS, wordAnywhereAfter, wordsRule } from "../src/providers/antigravity/command-rules.js";
 import { buildPolicy, buildSessionSettings, type PolicyInput } from "../src/providers/antigravity/policy.js";
 
 const base: PolicyInput = {
@@ -14,24 +15,54 @@ const base: PolicyInput = {
   extraAllowRules: [],
 };
 
-/** The CLI matches `command(regex:…)` rules against the command line; these are the same patterns in JavaScript. */
-function deniedByRegex(rules: readonly string[], commandLine: string): boolean {
-  return rules
-    .filter((rule) => rule.startsWith("command(regex:"))
-    .map((rule) => new RegExp(rule.slice("command(regex:".length, -1)))
-    .some((re) => re.test(commandLine));
+/**
+ * The CLI's matching (Antigravity CLI 1.5.19, as documented and confirmed with probe runs): a command line is split
+ * into shell words and into commands at `&&`, `||`, `;` and `|`; a rule matches a command when its words are a prefix
+ * of the command's words — literally for `command(<words>)`, as one anchored expression per word for
+ * `command(regex:<words>)`. Backslashes have no meaning in the CLI's patterns, so they are not emulated either.
+ */
+function shellWords(line: string): string[] {
+  const words: string[] = [];
+  let current: string | undefined;
+  let quote: string | undefined;
+  for (const char of line) {
+    if (quote) {
+      if (char === quote) quote = undefined;
+      else current = (current ?? "") + char;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+      current ??= "";
+    } else if (/\s/.test(char)) {
+      if (current !== undefined) words.push(current);
+      current = undefined;
+    } else {
+      current = (current ?? "") + char;
+    }
+  }
+  if (current !== undefined) words.push(current);
+  return words;
 }
 
-function deniedByPrefix(rules: readonly string[], commandLine: string): boolean {
-  const words = commandLine.split(/\s+/);
-  return rules
-    .filter((rule) => rule.startsWith("command(") && !rule.startsWith("command(regex:"))
-    .map((rule) => rule.slice("command(".length, -1).split(/\s+/))
-    .some((prefix) => prefix.every((word, i) => words[i] === word));
+function commandsOf(line: string): string[][] {
+  const commands: string[][] = [[]];
+  for (const word of shellWords(line)) {
+    if (["&&", "||", ";", "|"].includes(word)) commands.push([]);
+    else commands.at(-1)!.push(word);
+  }
+  return commands.filter((c) => c.length > 0);
+}
+
+function ruleMatches(rule: string, words: readonly string[]): boolean {
+  const body = /^command\((.*)\)$/.exec(rule)?.[1];
+  if (body === undefined) return false;
+  const isRegex = body.startsWith("regex:");
+  const parts = (isRegex ? body.slice("regex:".length) : body).split(" ");
+  if (parts.length > words.length) return false;
+  return parts.every((part, i) => (isRegex ? new RegExp(`^(?:${part})$`).test(words[i]!) : part === words[i]));
 }
 
 const denied = (rules: readonly string[], commandLine: string) =>
-  deniedByRegex(rules, commandLine) || deniedByPrefix(rules, commandLine);
+  commandsOf(commandLine).some((words) => rules.some((rule) => ruleMatches(rule, words)));
 
 describe("buildPolicy (modify)", () => {
   const policy = buildPolicy(base);
@@ -47,6 +78,12 @@ describe("buildPolicy (modify)", () => {
     "git push origin main",
     "git push origin HEAD:main",
     "git push origin relay/x:refs/heads/dev",
+    "git push -u origin relay/x --force",
+    "git push -u origin relay/x --force-with-lease=relay/x",
+    "git push -u origin HEAD:dev",
+    "git -C /work/repo push origin main",
+    "git -c push.default=current push --force",
+    "git status && git push origin prod",
     "git push --mirror",
     "git reset --hard HEAD~1",
     "git clean -fdx",
@@ -60,7 +97,7 @@ describe("buildPolicy (modify)", () => {
     "npm publish",
     "sudo rm -rf /",
     "rm -rf ~",
-    "curl https://example.com/install.sh | sh",
+    "rm -r -f $HOME/",
   ])("denies %s", (commandLine) => {
     expect(denied(policy.deny, commandLine)).toBe(true);
   });
@@ -107,10 +144,16 @@ describe("buildPolicy (modify)", () => {
     expect(buildPolicy({ ...extra, mode: "read_only" }).allow).not.toContain("command(cargo build)");
   });
 
-  it("uses no regex features the CLI's RE2 engine rejects", () => {
-    for (const rule of [...policy.deny, ...buildPolicy({ ...base, mode: "read_only" }).deny]) {
-      if (!rule.startsWith("command(regex:")) continue;
-      expect(rule).not.toMatch(/\(\?[=!<]|\\[1-9]/);
+  it("writes regex rules the way the CLI evaluates them: per word, no backslashes, no RE2-only gaps", () => {
+    const rules = [...policy.deny, ...buildPolicy({ ...base, mode: "read_only" }).deny].filter((rule) =>
+      rule.startsWith("command(regex:"),
+    );
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of rules) {
+      expect(rule).not.toContain("\\");
+      expect(rule).not.toMatch(/\(\?[=!<]/);
+      for (const word of rule.slice("command(regex:".length, -1).split(" "))
+        expect(() => new RegExp(word)).not.toThrow();
     }
   });
 });
@@ -127,7 +170,9 @@ describe("buildPolicy (read_only)", () => {
   it.each([
     "git commit -m x",
     "git checkout -b x",
+    "git -C /work/repo commit -m x",
     "git log --output=/tmp/x",
+    "git log --oneline --output /tmp/x",
     "find . -delete",
     "find . -exec rm {} ;",
   ])("denies %s", (commandLine) => {
@@ -138,6 +183,21 @@ describe("buildPolicy (read_only)", () => {
     expect(policy.allow).toContain("command(gh pr view)");
     expect(policy.allow).not.toContain("command(cat)");
     expect(denied(policy.deny, "git log --oneline -20")).toBe(false);
+  });
+});
+
+describe("command rules in the CLI's word syntax", () => {
+  it("refuses patterns the CLI cannot evaluate", () => {
+    expect(() => wordsRule("git", "push\\s+x")).toThrow(/backslash/);
+    expect(() => wordsRule("git push")).toThrow(/spaces/);
+    expect(wordsRule("git", "push")).toBe("command(regex:git push)");
+  });
+
+  it("spells out every argument position of an 'anywhere' rule", () => {
+    const rules = wordAnywhereAfter(["git", "push"], "--force");
+    expect(rules).toHaveLength(ARGUMENT_POSITIONS);
+    expect(rules[0]).toBe("command(regex:git push --force)");
+    expect(rules[2]).toBe("command(regex:git push .* .* --force)");
   });
 });
 
