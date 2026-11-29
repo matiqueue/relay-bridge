@@ -95,6 +95,12 @@ describe("MCP server", () => {
     expect(result.body.verified.new_commits_in_this_run).toBe(1);
     expect(result.body.verified.report_mismatches).toEqual([]);
     expect(result.body.log_tail).toHaveLength(3);
+    expect(result.body.outcome.usage).toMatchObject({ inputTokens: 1200, cacheReadTokens: 3000 });
+    expect(result.body.outcome.quota_used).toEqual({
+      pool: "Gemini Models",
+      weekly_limit_pct: 0,
+      shared_with_tasks: 0,
+    });
 
     const listed = await call(client, "list_agent_tasks", { status: ["completed"] });
     expect((listed.body.tasks as { task_id: string }[]).map((t) => t.task_id)).toContain(id);

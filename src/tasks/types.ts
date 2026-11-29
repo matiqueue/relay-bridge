@@ -1,5 +1,5 @@
 import type { AgentReport } from "../prompt/report.js";
-import type { Effort, ExecutionMode, ModelAlias, TokenUsage } from "../providers/types.js";
+import type { Effort, ExecutionMode, ModelAlias, QuotaWindow, TokenUsage } from "../providers/types.js";
 
 export const TASK_STATUSES = [
   "queued",
@@ -55,6 +55,8 @@ export interface TaskProgress {
   permissionDenials: string[];
   /** Byte offset up to which the event log has been read. */
   eventsOffset: number;
+  /** The model steps' usage added up, over every run of this task (absent in records before 0.3). */
+  usage?: TokenUsage | undefined;
 }
 
 export interface TaskProcess {
@@ -71,8 +73,22 @@ export interface TaskOutcome {
   readonly errorCode?: string | undefined;
   readonly error: string | undefined;
   readonly response: string | undefined;
+  /** What this task's own runs used (the steps added up; the CLI's result when no step reported usage). */
   readonly usage: TokenUsage | undefined;
+  /** The CLI's result usage when it covers more than this task: a resumed conversation reports its running total. */
+  readonly conversationUsage?: TokenUsage | undefined;
   readonly durationSeconds: number | undefined;
+}
+
+/** The quota of the pool the task's model draws on, around the task's runs. */
+export interface TaskQuota {
+  readonly pool: string;
+  /** When the first run started: the start of the window in which other runs may have overlapped. */
+  readonly since: string;
+  readonly atStart: readonly QuotaWindow[];
+  readonly atFinish: readonly QuotaWindow[] | undefined;
+  /** Other tasks of the same pool that ran at some point during this one; 0 means the difference is this task's. */
+  readonly overlappingTasks: number | undefined;
 }
 
 export interface GitVerification {
@@ -155,6 +171,8 @@ export interface TaskRecord {
   nextPrompt?: string | undefined;
   /** Permission denials already answered by a continuation. */
   denialsSeen?: number;
+  /** Absent when the provider could not tell, and in records before 0.3. */
+  quota?: TaskQuota | undefined;
 }
 
 export function emptyProgress(): TaskProgress {

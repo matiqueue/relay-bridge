@@ -33,12 +33,14 @@ import { parseReport, REPORT_JSON_SCHEMA } from "../prompt/report.js";
 import { slugify, validateBranchName, validateDirectory } from "../security/paths.js";
 import { redact, redactDeep, truncate } from "../security/redact.js";
 import { isProcessAlive, processCommandLine, signalProcessGroup } from "../util/process.js";
+import { addUsage, poolOf, sameUsage } from "./cost.js";
 import { newTaskId, type TaskStore } from "./store.js";
 import {
   emptyProgress,
   isFinished,
   type TaskGit,
   type TaskOutcome,
+  type TaskQuota,
   type TaskRecord,
   type TaskStatus,
 } from "./types.js";
@@ -452,6 +454,8 @@ export class TaskManager {
         : [],
       continuations: 0,
       nextPrompt: undefined,
+      // The revision's own runs are measured from its own start, never from the parent's
+      quota: undefined,
     };
     await this.store.create(record);
     await this.writeRunFiles(record, this.briefFor(record, parent));
@@ -549,6 +553,8 @@ export class TaskManager {
       extraAllowRules: record.mode === "modify" ? this.config.extraAllowRules : [],
     });
     try {
+      // The pool's quota before the first run (continuations and restarts keep it); never delays a failure
+      const quotaAtStart = record.quota ? undefined : poolOf(await provider.readQuota(), record.model.alias);
       const handle = await provider.start({
         taskId: id,
         workspace: record.workspace,
@@ -573,6 +579,15 @@ export class TaskManager {
         r.startedAt = startedAt;
         r.ownerPid = process.pid;
         r.process = { pid: handle.pid, startedAt, displayCommand: handle.displayCommand };
+        if (quotaAtStart && !r.quota) {
+          r.quota = {
+            pool: quotaAtStart.name,
+            since: startedAt,
+            atStart: quotaAtStart.windows,
+            atFinish: undefined,
+            overlappingTasks: undefined,
+          };
+        }
       });
       const entry = this.supervise(id, handle.pid, provider, startedAt, record.timeoutMinutes);
       void handle.exited.then((exit) => {
@@ -718,6 +733,7 @@ export class TaskManager {
             { name: event.toolName, summary: event.toolSummary, error: event.toolError },
           ].slice(-8);
         }
+        if (event.usage) progress.usage = addUsage(progress.usage, event.usage);
         if (event.permissionDenied && !progress.permissionDenials.includes(event.permissionDenied)) {
           progress.permissionDenials = [...progress.permissionDenials, event.permissionDenied].slice(-20);
         }
@@ -780,6 +796,7 @@ export class TaskManager {
         lastLines(stderr, 6) ||
         `The agent exited with code ${String(entry.exit?.exitCode ?? "unknown")}.`;
       const quotaExhausted = status === "failed" && isQuotaError(`${result?.error ?? ""} ${stderr}`);
+      const ownUsage = before.progress.usage ?? result?.usage;
       const outcome: TaskOutcome = {
         cliStatus: result?.status,
         finishedReason: result?.finishedReason,
@@ -788,9 +805,11 @@ export class TaskManager {
         errorCode: quotaExhausted ? "QUOTA_EXHAUSTED" : undefined,
         error: status === "completed" ? undefined : truncate(redact(rawError), 2000),
         response: result?.response ? truncate(redact(result.response), 20_000) : undefined,
-        usage: result?.usage,
+        usage: ownUsage,
+        conversationUsage: result?.usage && ownUsage && !sameUsage(result.usage, ownUsage) ? result.usage : undefined,
         durationSeconds: result?.durationSeconds,
       };
+      const quota = await this.quotaAtFinish(before, entry.provider);
       const report = parsed ? redactDeep(parsed) : undefined;
       // Verify and compact before the status changes, so whoever sees the task finished sees all of it
       const provisional: TaskRecord = { ...before, status, outcome, report };
@@ -803,6 +822,7 @@ export class TaskManager {
         r.outcome = outcome;
         r.report = report;
         r.verification = verification;
+        if (quota) r.quota = quota;
         if (result?.conversationId) r.conversationId = result.conversationId;
         if (quotaExhausted) {
           r.warnings.push(
@@ -836,6 +856,28 @@ export class TaskManager {
         );
       await this.schedule();
     }
+  }
+
+  /**
+   * The task's pool after its last run, and how many other tasks of that pool ran at some point since its first run
+   * started: their usage is in the difference too.
+   */
+  private async quotaAtFinish(record: TaskRecord, provider: AgentProvider): Promise<TaskQuota | undefined> {
+    if (!record.quota) return undefined;
+    const pool = poolOf(await provider.readQuota(), record.model.alias);
+    const since = Date.parse(record.quota.since);
+    const now = Date.now();
+    const others = (await this.store.list()).filter((task) => {
+      if (task.id === record.id || !task.startedAt || !pool?.aliases.includes(task.model.alias)) return false;
+      const start = Date.parse(task.startedAt);
+      const end = task.finishedAt ? Date.parse(task.finishedAt) : now;
+      return start < now && end > since;
+    });
+    return {
+      ...record.quota,
+      atFinish: pool?.windows,
+      overlappingTasks: pool ? others.length : undefined,
+    };
   }
 
   /** Resumes the run's own conversation with a short prompt, instead of finishing a task that has no report. */
