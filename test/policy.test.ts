@@ -64,6 +64,11 @@ function ruleMatches(rule: string, words: readonly string[]): boolean {
 const denied = (rules: readonly string[], commandLine: string) =>
   commandsOf(commandLine).some((words) => rules.some((rule) => ruleMatches(rule, words)));
 
+/** May the command line leave the sandbox: every command in it is allowed and no deny rule matches (Deny > Allow). */
+const allowedOutside = (policy: { allow: readonly string[]; deny: readonly string[] }, commandLine: string) =>
+  commandsOf(commandLine).every((words) => policy.allow.some((rule) => ruleMatches(rule, words))) &&
+  !denied(policy.deny, commandLine);
+
 describe("buildPolicy (modify)", () => {
   const policy = buildPolicy(base);
 
@@ -125,6 +130,56 @@ describe("buildPolicy (modify)", () => {
     expect(denied(buildPolicy({ ...base, allowPullRequest: true }).deny, "gh pr create --draft")).toBe(false);
   });
 
+  // Command lines delegated runs asked for, anonymised: each ended a turn before these rules existed
+  it.each([
+    "pnpm view @scope/config@0.0.1-dev.6 version",
+    "pnpm view openapi-typescript dist-tags versions time --json",
+    "npm view prettier version",
+    "gh repo list some-org --json name,description,homepageUrl,repositoryTopics,isPrivate,isArchived --limit 200",
+  ])("lets the network read %s leave the sandbox", (commandLine) => {
+    expect(allowedOutside(policy, commandLine)).toBe(true);
+  });
+
+  it.each(["pnpm check", "pnpm --filter @scope/db build", "npx --yes prettier@3 --check .", "gh auth status"])(
+    "keeps %s from leaving the sandbox",
+    (commandLine) => {
+      expect(allowedOutside(policy, commandLine)).toBe(false);
+    },
+  );
+
+  describe("gh pr edit (pull requests allowed)", () => {
+    const withPullRequests = buildPolicy({ ...base, allowPullRequest: true });
+
+    it.each([
+      'gh pr edit --title "docs: add the Relay Bridge section" --body-file /state/tasks/rb-1/tmp/pr.md',
+      "gh pr edit --body-file '/state/tasks/rb-1/tmp/pr body.md'",
+      'gh pr edit --title="Fix the 3 failing tests"',
+      "gh pr edit -t 'feat: x' -F /state/tasks/rb-1/tmp/pr.md --add-label docs",
+    ])("edits the task's own pull request: %s", (commandLine) => {
+      expect(allowedOutside(withPullRequests, commandLine)).toBe(true);
+    });
+
+    it.each([
+      'gh pr edit 8 --title "x" --body-file /state/tasks/rb-1/tmp/pr.md',
+      "gh pr edit --title x 8",
+      "gh pr edit https://github.com/o/r/pull/8 --title x",
+      "gh pr edit other-branch --body x",
+      "gh pr edit --base main",
+      "gh pr edit -B prod",
+      "gh pr edit --add-reviewer someone",
+      "gh pr edit --title x --add-assignee someone",
+    ])("does not reach other pull requests or the lead's fields: %s", (commandLine) => {
+      expect(allowedOutside(withPullRequests, commandLine)).toBe(false);
+    });
+
+    it("is not available when the task may not open pull requests", () => {
+      expect(allowedOutside(policy, "gh pr edit --title x")).toBe(false);
+      expect(
+        allowedOutside(buildPolicy({ ...base, allowPush: false, allowPullRequest: true }), "gh pr edit --title x"),
+      ).toBe(false);
+    });
+  });
+
   it("denies pushing when push is off and committing when commit is off", () => {
     expect(denied(buildPolicy({ ...base, allowPush: false }).deny, "git push -u origin relay/x")).toBe(true);
     const noCommit = buildPolicy({ ...base, allowCommit: false, allowPush: false });
@@ -181,7 +236,10 @@ describe("buildPolicy (read_only)", () => {
 
   it("lets only network-reading commands leave the sandbox", () => {
     expect(policy.allow).toContain("command(gh pr view)");
+    expect(policy.allow).toContain("command(pnpm view)");
+    expect(policy.allow).toContain("command(gh repo list)");
     expect(policy.allow).not.toContain("command(cat)");
+    expect(policy.allow).not.toContain("command(gh pr edit)");
     expect(denied(policy.deny, "git log --oneline -20")).toBe(false);
   });
 });
