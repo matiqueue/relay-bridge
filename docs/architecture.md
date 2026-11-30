@@ -22,7 +22,8 @@ src/
 │   ├── registry.ts           providers by id
 │   └── antigravity/
 │       ├── provider.ts       agy: discovery, effort probe, starting a detached run
-│       ├── models.ts         `agy models` → hydrogen/neon/carbon aliases (no hardcoded ids)
+│       ├── catalog.ts        which model family each alias means (vendor, family, fallbacks)
+│       ├── models.ts         `agy models` → the catalog's aliases (one generic matcher, no hardcoded ids)
 │       ├── events.ts         stream-json → normalised events; log compaction
 │       └── policy.ts         the per-run permission policy (allow/deny rules, sandbox settings)
 ├── prompt/
@@ -54,8 +55,11 @@ Everything around it — validation, worktrees, the brief, persistence, supervis
 report events) means one more directory under `providers/`, one `register()` call in `app.ts`, and widening the
 `provider` enum of `delegate_task`. The aliases (`hydrogen`, `neon`, `carbon`, in `MODEL_ALIASES` in
 `src/providers/types.ts`) are Antigravity's today; another provider would bring its own and the alias enum would
-follow. Retired aliases (`argon`) are listed in `RETIRED_MODEL_ALIASES`: old task records keep them, a revision of
-such a task must name its model, and the successor is only suggested in the error.
+follow. What an alias means on Antigravity lives in `catalog.ts` as data: the vendor and family to look for in
+`agy models` ("Gemini 4 Neon (High)"; labels that put the version after the family, such as "Claude Opus 5.5 (High)",
+match too) and the aliases to fall back to when the account lacks it, always of the same vendor. Retired aliases
+(`argon`) are listed in `RETIRED_MODEL_ALIASES`: old task records keep them, a revision of such a task must name its
+model, and the successor is only suggested in the error.
 
 ## A task's life
 

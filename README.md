@@ -71,7 +71,8 @@ Argon, the earlier "hardest problems" model, is retired: `argon` is no longer ac
 Tasks recorded on Argon stay readable; a revision of one names its model explicitly.
 
 The real model ids (for example `gemini-4-neon-high`) are **not hardcoded**: they are read from `agy models` and
-matched by family name in both the id and the display name, preferring the newest generation; Orchestrator variants
+matched by vendor and family name in both the id and the display name, preferring the newest generation (the families
+are declared once, in `src/providers/antigravity/catalog.ts`); Orchestrator variants
 (including "Orchestrator (Carbon)") are never used. The effort levels are confirmed with the CLI (`agy -p /effort`,
 answered locally). On a current Google AI Pro account that gives:
 
