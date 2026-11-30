@@ -42,6 +42,13 @@ const MODELS = [
   ["gemini-pro-orchestrator", "Orchestrator (Carbon)"],
   ["gemini-pro-orchestrator-argon", "Orchestrator (Argon)"],
   ["gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"],
+  ["claude-opus-5-5-low", "Claude Opus 5.5 (Low)"],
+  ["claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"],
+  ["claude-opus-5-5-high", "Claude Opus 5.5 (High)"],
+  ["claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)"],
+  ["claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"],
+  ["claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"],
+  ["gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"],
 ];
 
 if (args[0] === "--version") {
@@ -62,7 +69,9 @@ if (args[0] === "models") {
   for (const [id, label] of MODELS) {
     if (process.env.FAKE_AGY_NO_CARBON === "1" && id.includes("carbon")) continue;
     if (process.env.FAKE_AGY_ONLY_HYDROGEN === "1" && !id.includes("hydrogen")) continue;
-    if (process.env.FAKE_AGY_NO_MODELS === "1" && /hydrogen|neon|carbon/.test(id)) continue;
+    if (process.env.FAKE_AGY_NO_MODELS === "1" && /hydrogen|neon|carbon|opus|sonnet/.test(id)) continue;
+    if (process.env.FAKE_AGY_NO_ORCHESTRATOR === "1" && id.includes("orchestrator")) continue;
+    if (process.env.FAKE_AGY_NO_CLAUDE === "1" && id.startsWith("claude-")) continue;
     process.stdout.write(`${id}\t${label}\n`);
   }
   process.exit(0);
@@ -99,7 +108,7 @@ if (prompt === "/usage") {
           {
             name: "Gemini Models",
             description:
-              "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini 4 Hydrogen, Orchestrator (Neon)",
+              "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon)",
             buckets: [bucket("gemini-weekly", "weekly", geminiRemaining()), bucket("gemini-5h", "5h", 1)],
           },
           {
@@ -116,12 +125,13 @@ if (prompt === "/usage") {
   });
   process.exit(0);
 }
+// An Orchestrator run draws on the Gemini pool, whatever its planner and executor
 if (quotaFile && prompt !== "/effort" && model.startsWith("gemini-")) {
   writeFileSync(quotaFile, String(Math.max(0, geminiRemaining() - 0.02)));
 }
 
 if (prompt === "/effort") {
-  const available = /carbon|argon/.test(model) ? ["low", "medium", "high"] : ["low", "medium", "high", "xhigh"];
+  const available = /carbon|argon|claude/.test(model) ? ["low", "medium", "high"] : ["low", "medium", "high", "xhigh"];
   const current = model.split("-").pop();
   emit({
     conversation_id: "",

@@ -31,15 +31,24 @@ export function parseUsage(
     const g = record(group);
     const name = typeof g?.name === "string" ? g.name : undefined;
     if (!g || !name) return [];
-    return [{ name, aliases: members(g.description, aliases), windows: windows(g.buckets) }];
+    const models = members(g.description);
+    return [{ name, models, aliases: aliasesIn(models, aliases), windows: windows(g.buckets) }];
   });
   return { takenAt, pools };
 }
 
-function members(description: unknown, aliases: readonly AliasResolution[]): ModelAlias[] {
+function members(description: unknown): string[] {
   const list = typeof description === "string" ? MEMBERS.exec(description)?.[1] : undefined;
-  if (!list) return [];
-  const names = new Set(list.split(",").map((n) => n.trim().toLowerCase()));
+  return list
+    ? list
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean)
+    : [];
+}
+
+function aliasesIn(models: readonly string[], aliases: readonly AliasResolution[]): ModelAlias[] {
+  const names = new Set(models.map((name) => name.toLowerCase()));
   return aliases.filter((a) => a.family !== undefined && names.has(a.family.toLowerCase())).map((a) => a.alias);
 }
 

@@ -12,15 +12,25 @@ import {
   type Effort,
   type ModelAlias,
   type ProviderDescription,
+  type ModelChoice,
   type ProviderEvent,
   type QuotaSnapshot,
   type ResolvedModel,
+  type ResolvedRun,
   type RunHandle,
   type RunSpec,
 } from "../types.js";
 import { MODEL_CATALOG } from "./catalog.js";
 import { parseAgyEventLine } from "./events.js";
-import { effortRank, otherModels, parseEffortProbe, parseModelList, resolveAlias } from "./models.js";
+import {
+  effortRank,
+  orchestratorFor,
+  otherModels,
+  parseEffortProbe,
+  parseModelList,
+  resolveAlias,
+  resolveOrchestrator,
+} from "./models.js";
 import { buildSessionSettings } from "./policy.js";
 import { parseUsage } from "./quota.js";
 
@@ -32,6 +42,65 @@ function pickFallbackEffort(resolution: AliasResolution, requested: Effort) {
   const targetRank = effortRank(requested);
   const notAbove = resolution.variants.filter((v) => effortRank(v.effort) <= targetRank);
   return notAbove.at(-1) ?? resolution.variants[0];
+}
+
+/** A role's variant for the requested effort; roles never fall back to another model. */
+function resolveRole(description: ProviderDescription, alias: ModelAlias, effort: Effort): ResolvedModel {
+  const resolution = description.aliases[alias];
+  if (!resolution.available) {
+    throw new RelayError(
+      "MODEL_UNAVAILABLE",
+      `${resolution.note ?? `Model "${alias}" is not available.`} Orchestrator roles never fall back to another model.`,
+      { alias },
+    );
+  }
+  return variantFor(resolution, effort);
+}
+
+/** A single model's variant; a model missing from the account may give way to one of the same vendor. */
+function resolveSingle(description: ProviderDescription, alias: ModelAlias, effort: Effort): ResolvedModel {
+  const resolution = description.aliases[alias];
+  if (resolution.available) return variantFor(resolution, effort);
+  for (const fallbackAlias of MODEL_CATALOG[alias].fallbacks) {
+    const fallback = description.aliases[fallbackAlias];
+    const fallbackVariant = fallback.available ? pickFallbackEffort(fallback, effort) : undefined;
+    if (fallbackVariant) {
+      return {
+        alias: fallback.alias,
+        modelId: fallbackVariant.modelId,
+        label: fallbackVariant.label,
+        effort: fallbackVariant.effort,
+        fallbackFrom: { alias, effort, reason: resolution.note ?? `Model "${alias}" is not available on the account.` },
+      };
+    }
+  }
+  const available = MODEL_ALIASES.filter((a) => description.aliases[a].available);
+  throw new RelayError(
+    "MODEL_UNAVAILABLE",
+    `${resolution.note ?? `Model "${alias}" is not available.`} Available aliases: ${available.join(", ") || "none"}.`,
+    { alias, available },
+  );
+}
+
+function variantFor(resolution: AliasResolution, effort: Effort): ResolvedModel {
+  const variant = resolution.variants.find((v) => v.effort === effort);
+  if (!variant) {
+    throw new RelayError(
+      "EFFORT_UNSUPPORTED",
+      `${resolution.family ?? resolution.alias} does not support effort "${effort}". Supported: ${resolution.efforts.join(", ")}.`,
+      { alias: resolution.alias, effort, supported: resolution.efforts },
+    );
+  }
+  return { alias: resolution.alias, modelId: variant.modelId, label: variant.label, effort };
+}
+
+/**
+ * The Orchestrator's roles in the run's settings, the way the CLI saves its own `/model` choice (1.5.20):
+ * `{"orchestrator": {"planner": "Claude Opus 5.5 (Medium)", "executor": "Gemini 4 Neon (Medium)"}}` — the labels of
+ * `agy models`, which carry the effort. They override the planner the `--model` variant is named after.
+ */
+export function orchestratorSettings(run: ResolvedRun): { orchestrator?: { planner: string; executor: string } } {
+  return run.executor ? { orchestrator: { planner: run.model.label, executor: run.executor.label } } : {};
 }
 
 /** Variables of the orchestrator's own environment that the delegated agent has no business seeing. */
@@ -49,7 +118,7 @@ export function buildRunArgs(spec: RunSpec, settingsPath: string): string[] {
     "-p",
     spec.brief,
     "--model",
-    spec.model.modelId,
+    spec.run.orchestrator?.modelId ?? spec.run.model.modelId,
     "--output-format",
     "stream-json",
     "--json-schema",
@@ -129,12 +198,14 @@ export class AntigravityProvider implements AgentProvider {
       MODEL_ALIASES.map((alias) => this.confirmEfforts(resolveAlias(models, alias))),
     );
     const aliases = Object.fromEntries(resolutions.map((r) => [r.alias, r])) as Record<ModelAlias, AliasResolution>;
+    const orchestrator = resolveOrchestrator(models);
     return {
       provider: this.id,
       displayName: this.displayName,
       cliVersion,
       aliases,
-      otherModels: otherModels(models, resolutions),
+      orchestrator,
+      otherModels: otherModels(models, resolutions, orchestrator),
       checkedAt: new Date().toISOString(),
     };
   }
@@ -167,43 +238,27 @@ export class AntigravityProvider implements AgentProvider {
     };
   }
 
-  async resolveModel(alias: ModelAlias, effort: Effort): Promise<ResolvedModel> {
+  async resolveRun(choice: ModelChoice): Promise<ResolvedRun> {
     const description = await this.describe();
-    const resolution = description.aliases[alias];
-    if (!resolution.available) {
-      for (const fallbackAlias of MODEL_CATALOG[alias].fallbacks) {
-        const fallback = description.aliases[fallbackAlias];
-        const fallbackVariant = fallback.available ? pickFallbackEffort(fallback, effort) : undefined;
-        if (fallback.available && fallbackVariant) {
-          return {
-            alias: fallback.alias,
-            modelId: fallbackVariant.modelId,
-            label: fallbackVariant.label,
-            effort: fallbackVariant.effort,
-            fallbackFrom: {
-              alias,
-              effort,
-              reason: resolution.note ?? `Model "${alias}" is not available on the account.`,
-            },
-          };
-        }
-      }
-      const available = MODEL_ALIASES.filter((a) => description.aliases[a].available);
+    if (!choice.executor) {
+      return {
+        model: resolveSingle(description, choice.model, choice.effort),
+        executor: undefined,
+        orchestrator: undefined,
+      };
+    }
+    if (!description.orchestrator.available) {
       throw new RelayError(
         "MODEL_UNAVAILABLE",
-        `${resolution.note ?? `Model "${alias}" is not available.`} Available aliases: ${available.join(", ") || "none"}.`,
-        { alias, available },
+        `${description.orchestrator.note ?? "The Orchestrator is not available."} Run a single model with executor "none".`,
+        { executor: choice.executor },
       );
     }
-    const variant = resolution.variants.find((v) => v.effort === effort);
-    if (!variant) {
-      throw new RelayError(
-        "EFFORT_UNSUPPORTED",
-        `${resolution.family ?? alias} does not support effort "${effort}". Supported: ${resolution.efforts.join(", ")}.`,
-        { alias, effort, supported: resolution.efforts },
-      );
-    }
-    return { alias, modelId: variant.modelId, label: variant.label, effort };
+    const planner = resolveRole(description, choice.model, choice.effort);
+    const executor = resolveRole(description, choice.executor, choice.executorEffort);
+    const variant = orchestratorFor(description.orchestrator, MODEL_CATALOG[choice.model].family);
+    if (!variant) throw new RelayError("MODEL_UNAVAILABLE", "No Orchestrator variant to start.");
+    return { model: planner, executor, orchestrator: { modelId: variant.modelId, label: variant.label } };
   }
 
   start(spec: RunSpec): Promise<RunHandle> {
@@ -211,6 +266,7 @@ export class AntigravityProvider implements AgentProvider {
     const settings = {
       ...buildSessionSettings(spec.mode, spec.policy),
       agentMode: "accept-edits",
+      ...orchestratorSettings(spec.run),
     };
     writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
 

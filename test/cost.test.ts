@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TokenUsage } from "../src/providers/types.js";
-import { addUsage, ownUsage, weeklyShareUsed } from "../src/tasks/cost.js";
+import { addUsage, ownUsage, poolOf, weeklyShareUsed } from "../src/tasks/cost.js";
 import type { TaskQuota, TaskRecord } from "../src/tasks/types.js";
 
 const usage = (input: number, cache = 0): TokenUsage => ({
@@ -45,6 +45,39 @@ describe("ownUsage", () => {
     expect(ownUsage(task({ usage: usage(1_230_000), conversationId: "c2" }), parent)?.inputTokens).toBe(1_230_000);
     expect(ownUsage(task({ usage: usage(400_000), conversationId: "c1" }), parent)?.inputTokens).toBe(400_000);
     expect(ownUsage(task({ usage: usage(400_000), conversationId: "c1" }), undefined)?.inputTokens).toBe(400_000);
+  });
+});
+
+describe("poolOf", () => {
+  const snapshot = {
+    takenAt: "2026-12-01T10:00:00.000Z",
+    pools: [
+      {
+        name: "Gemini Models",
+        models: ["Gemini 4 Neon", "Orchestrator (Neon)"],
+        aliases: ["neon" as const],
+        windows: [],
+      },
+      { name: "Claude and GPT models", models: ["Claude Opus 5.5"], aliases: ["opus" as const], windows: [] },
+    ],
+  };
+
+  it("charges an Orchestrator run to the pool that lists its variant, even with a Claude planner", () => {
+    const opusPlanner = {
+      model: { alias: "opus" as const, id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
+      orchestrator: {
+        id: "gemini-pro-orchestrator-neon",
+        label: "Orchestrator (Neon)",
+        executor: {
+          alias: "sonnet" as const,
+          id: "claude-sonnet-5-5-medium",
+          label: "Claude Sonnet 5.5 (Medium)",
+          effort: "medium" as const,
+        },
+      },
+    };
+    expect(poolOf(snapshot, opusPlanner)?.name).toBe("Gemini Models");
+    expect(poolOf(snapshot, { model: { alias: "neon", id: "x", label: "x" } })?.name).toBe("Gemini Models");
   });
 });
 

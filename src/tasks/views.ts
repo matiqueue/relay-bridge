@@ -13,6 +13,17 @@ function elapsedSeconds(record: TaskRecord): number | undefined {
   return Math.max(0, Math.round((end - Date.parse(record.startedAt)) / 1000));
 }
 
+/** The Orchestrator's roles: `model` is its planner then. Undefined when one model ran alone. */
+function orchestratorView(record: TaskRecord) {
+  const o = record.orchestrator;
+  if (!o) return undefined;
+  return {
+    variant: o.label,
+    planner: record.model.label,
+    executor: { alias: o.executor.alias, label: o.executor.label, effort: o.executor.effort },
+  };
+}
+
 export function summaryView(record: TaskRecord) {
   return {
     task_id: record.id,
@@ -20,6 +31,7 @@ export function summaryView(record: TaskRecord) {
     title: record.title,
     model: record.model.alias,
     effort: record.effort,
+    executor: record.orchestrator?.executor.alias,
     execution_mode: record.mode,
     working_directory: record.workingDirectory,
     branch: record.git?.branch,
@@ -39,6 +51,7 @@ export function statusView(record: TaskRecord) {
     provider: record.provider,
     model: { alias: record.model.alias, id: record.model.id, label: record.model.label },
     effort: record.effort,
+    orchestrator: orchestratorView(record),
     execution_mode: record.mode,
     isolation: record.isolation,
     working_directory: record.workingDirectory,
@@ -112,6 +125,7 @@ export async function resultView(record: TaskRecord, store: TaskStore, options: 
     title: record.title,
     model: { alias: record.model.alias, label: record.model.label },
     effort: record.effort,
+    orchestrator: orchestratorView(record),
     execution_mode: record.mode,
     working_directory: record.workingDirectory,
     workspace: record.workspace,

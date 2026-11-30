@@ -80,6 +80,18 @@ export interface TaskOutcome {
   readonly durationSeconds: number | undefined;
 }
 
+export interface TaskOrchestrator {
+  /** The Orchestrator variant the CLI is started with, e.g. "Orchestrator (Neon)". */
+  readonly id: string;
+  readonly label: string;
+  readonly executor: {
+    readonly alias: ModelAlias;
+    readonly id: string;
+    readonly label: string;
+    readonly effort: Effort;
+  };
+}
+
 /** The quota of the pool the task's model draws on, around the task's runs. */
 export interface TaskQuota {
   readonly pool: string;
@@ -129,8 +141,11 @@ export interface TaskRecord {
   readonly schemaVersion: 1;
   readonly id: string;
   readonly provider: string;
+  /** The single model, or the Orchestrator's planner. */
   readonly model: { readonly alias: ModelAlias; readonly id: string; readonly label: string };
   readonly effort: Effort;
+  /** Set when the task runs the Orchestrator: the variant started and its executor (absent in records before 0.3). */
+  readonly orchestrator?: TaskOrchestrator | undefined;
   readonly title: string;
   readonly task: string;
   readonly mode: ExecutionMode;
