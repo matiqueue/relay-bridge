@@ -37,6 +37,7 @@ function makeRecord(overrides: {
   countedSteps?: boolean;
   conversationId?: string;
   quota?: TaskRecord["quota"];
+  orchestrator?: TaskRecord["orchestrator"];
 }): TaskRecord {
   const createdAt = overrides.createdAt ?? "2026-11-24T12:00:00.000Z";
   const alias = (overrides.alias ?? "neon") as ModelAlias;
@@ -92,6 +93,7 @@ function makeRecord(overrides: {
     verification: undefined,
     warnings: [],
     quota: overrides.quota,
+    orchestrator: overrides.orchestrator,
   };
 }
 
@@ -390,6 +392,31 @@ describe("computeStats and formatStatsTable", () => {
     expect(stats.tasks.find((t) => t.id === shared.id)?.quotaPct).toBeUndefined();
     expect(formatStatsTable(stats, "0.3.0")).toContain("Gemini Models 5.0% (1 task) of a weekly limit");
     expect(formatTaskDetail(shared, "0.3.0")).toContain("with 1 overlapping task");
+  });
+
+  it("counts Orchestrator tasks under their planner+executor pair and filters by either role", () => {
+    const orchestrator = {
+      id: "gemini-pro-orchestrator-neon",
+      label: "Orchestrator (Neon)",
+      executor: {
+        alias: "hydrogen" as const,
+        id: "gemini-4-hydrogen-high",
+        label: "Gemini 4 Hydrogen (High)",
+        effort: "high" as const,
+      },
+    };
+    const pair = makeRecord({ id: "rb-20261201-pair01", orchestrator });
+    const single = makeRecord({ id: "rb-20261201-single", alias: "carbon" });
+    const stats = computeStats([pair, single]);
+    expect(stats.models.map((m) => [m.alias, m.tasks])).toEqual([
+      ["hydrogen", 0],
+      ["neon", 0],
+      ["carbon", 1],
+      ["neon+hydrogen", 1],
+    ]);
+    const byExecutor = computeStats([pair, single], { filters: { ...parseStatsArgs(["-m", "hydrogen"]).filters } });
+    expect(byExecutor.tasks.map((t) => t.id)).toEqual([pair.id]);
+    expect(formatTaskDetail(pair, "0.3.0")).toContain("planner neon");
   });
 
   it("formats token counts and durations compactly", () => {
