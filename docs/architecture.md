@@ -15,6 +15,7 @@ src/
 │   ├── manager.ts            lifecycle: validate, isolate, queue, run, supervise, finalize, revise, cancel
 │   ├── store.ts              task directories, atomic writes, the supervision lock
 │   ├── verify.ts             git facts after a run; read-only after-check
+│   ├── choice.ts             a task's model choice: defaults and the roles each alias may play
 │   ├── cost.ts               a task's own usage and its share of the quota pool
 │   ├── views.ts              what the tools return
 │   └── types.ts              the task record
@@ -44,8 +45,9 @@ src/
 ```ts
 interface AgentProvider {
   readonly id: string;
-  describe(options?): Promise<ProviderDescription>; // models behind the aliases, with efforts
-  resolveModel(alias, effort): Promise<ResolvedModel>; // throws, never substitutes
+  describe(options?): Promise<ProviderDescription>; // models behind the aliases, with efforts; the Orchestrator
+  resolveRun(choice): Promise<ResolvedRun>; // a single model, or the Orchestrator's planner + executor
+  readQuota(): Promise<QuotaSnapshot | undefined>; // the account's quota pools, no model call
   start(spec: RunSpec): Promise<RunHandle>; // a detached process writing events to spec.eventsPath
   parseEventLine(line): ProviderEvent | undefined; // init / step / result
   readonly processMarker: string;
@@ -62,6 +64,27 @@ follow. What an alias means on Antigravity lives in `catalog.ts` as data: the ve
 match too) and the aliases to fall back to when the account lacks it, always of the same vendor. Retired aliases
 (`argon`) are listed in `RETIRED_MODEL_ALIASES`: old task records keep them, a revision of such a task must name its
 model, and the successor is only suggested in the error.
+
+## Models and roles
+
+A task names `model` (the planner, or a model that runs alone), `executor` (or `none`) and an effort for each.
+`tasks/choice.ts` fills in the defaults — the Orchestrator with planner `neon` and executor `hydrogen` — and refuses
+roles an alias cannot play (the tuples `SINGLE_ALIASES`, `PLANNER_ALIASES`, `EXECUTOR_ALIASES` in `providers/types.ts`),
+before the provider is asked. `resolveRun` then finds the account's variants: a single model may fall back to another
+single model of the same vendor; Orchestrator roles never fall back.
+
+An Orchestrator run starts the variant named after its planner ("Orchestrator (Carbon)"), or "Orchestrator (Neon)" for
+a planner without one (Opus, as the CLI does itself), and names both roles in the run's settings, the way the CLI saves
+its own `/model` choice (captured from CLI 1.5.20; the shape is not documented):
+
+```json
+{ "orchestrator": { "planner": "Claude Opus 5.5 (High)", "executor": "Gemini 4 Neon (Medium)" } }
+```
+
+The values are `agy models` labels, which carry the effort; `--effort` does not apply to the Orchestrator. Claude
+models only ever run in these roles: there they draw on the Gemini quota (the pool that lists "Orchestrator (…)"),
+while standalone they would draw on the very small "Claude and GPT models" pool. The task record keeps the planner in
+`model`/`effort` and the variant and executor in `orchestrator`.
 
 ## A task's life
 

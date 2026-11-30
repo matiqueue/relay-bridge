@@ -59,21 +59,33 @@ once, survives restarts, and hands back results Claude can check instead of trus
 
 ## Models and effort
 
-Relay Bridge uses exactly three Gemini 4 models, one per kind of work, and never falls back to another one:
+By default a task runs Antigravity's **Orchestrator**: a **planner** plans, makes the design decisions and reviews the
+result, and an **executor** searches, edits, builds and tests, in one conversation. A strong planner with a fast
+executor gives high quality for fewer tokens. Without a choice it is planner Gemini 4 Neon + executor Gemini 4
+Hydrogen, Antigravity's own default pair.
 
-| Alias      | Model             | Role                                                    | Typical work                                                                                                      |
-| ---------- | ----------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `hydrogen` | Gemini 4 Hydrogen | fast, routine work and operations that need low latency | mechanical or repetitive edits, renames, formatting, version bumps, small fixes with a known cause, quick lookups |
-| `neon`     | Gemini 4 Neon     | **default**: everyday complex work and standard coding  | features, components, endpoints, refactors, tests, typical bugs, docs, configuration analysis, migrations         |
-| `carbon`   | Gemini 4 Carbon   | the hardest problems                                    | deep reasoning, architecture planning, complex bugs, intricate algorithms, long verification, demanding review    |
+| Alias      | Model             | Roles                                | Good for                                                             |
+| ---------- | ----------------- | ------------------------------------ | -------------------------------------------------------------------- |
+| `neon`     | Gemini 4 Neon     | **default planner**, executor, alone | everyday complex work and standard coding                            |
+| `carbon`   | Gemini 4 Carbon   | planner, alone                       | the hardest problems: deep reasoning, architecture, demanding review |
+| `opus`     | Claude Opus 5.5   | planner only                         | hard planning and review from another vendor                         |
+| `hydrogen` | Gemini 4 Hydrogen | **default executor**, alone          | fast, routine, low-latency work                                      |
+| `sonnet`   | Claude Sonnet 5.5 | executor only                        | careful implementation from another vendor                           |
 
-Argon, the earlier "hardest problems" model, is retired: `argon` is no longer accepted, and Carbon took over its role.
-Tasks recorded on Argon stay readable; a revision of one names its model explicitly.
+`delegate_task` takes `model` (the planner, or the model that runs alone), `effort` (its effort), `executor`
+(`hydrogen`, `neon`, `sonnet`, or `none` to run `model` alone; the default is `hydrogen` for a planner and `none` for
+`hydrogen`) and `executor_effort` (default `high`). Claude models only ever run as Orchestrator roles: there they draw
+on the Gemini quota, while a standalone Claude model would draw on Antigravity's very small "Claude and GPT models"
+pool. Relay Bridge never picks them for you and never switches between Gemini and Claude on its own. Argon, Gemini 3.8
+Flash and GPT-OSS left Antigravity; `argon` is no longer accepted (tasks recorded on it stay readable; a revision of one
+names its model explicitly).
 
 The real model ids (for example `gemini-4-neon-high`) are **not hardcoded**: they are read from `agy models` and
 matched by vendor and family name in both the id and the display name, preferring the newest generation (the families
-are declared once, in `src/providers/antigravity/catalog.ts`); Orchestrator variants
-(including "Orchestrator (Carbon)") are never used. The effort levels are confirmed with the CLI (`agy -p /effort`,
+are declared once, in `src/providers/antigravity/catalog.ts`). An Orchestrator run starts the variant named after its
+planner ("Orchestrator (Carbon)"), or "Orchestrator (Neon)" for a planner without one (Opus), and names both roles in
+the run's settings the way the CLI saves its own `/model` choice (`{"orchestrator": {"planner": "Gemini 4 Carbon
+(High)", "executor": "Gemini 4 Neon (Medium)"}}`). The effort levels are confirmed with the CLI (`agy -p /effort`,
 answered locally). On a current Google AI Pro account that gives:
 
 | Alias      | Efforts                          |
@@ -81,17 +93,19 @@ answered locally). On a current Google AI Pro account that gives:
 | `hydrogen` | `low`, `medium`, `high`, `xhigh` |
 | `neon`     | `low`, `medium`, `high`, `xhigh` |
 | `carbon`   | `low`, `medium`, `high`          |
+| `opus`     | `low`, `medium`, `high`          |
+| `sonnet`   | `low`, `medium`, `high`          |
 
-`list_available_models` always shows what _your_ account has. When all three aliases are listed, each runs strictly on
-its own model; if a requested alias is unavailable on the account (for example, only `hydrogen` is available), Relay
-Bridge falls back to an available alias and records a warning on the task (`MODEL_UNAVAILABLE` only if none of the
-three exist). Unsupported effort levels and retired `argon` always fail explicitly (`EFFORT_UNSUPPORTED`,
-`MODEL_UNAVAILABLE`).
+`list_available_models` always shows what _your_ account has. A single model that is missing from the account may fall
+back to another Gemini single model, with a warning on the task; Orchestrator roles never fall back. Unsupported effort
+levels, roles a model cannot play (`opus` alone, `hydrogen` as a planner) and retired `argon` always fail explicitly
+(`EFFORT_UNSUPPORTED`, `INVALID_INPUT`, `MODEL_UNAVAILABLE`).
 
-A reasonable policy, which the orchestrator adapts per task: quick, routine or mechanical work → Hydrogen
-`low`/`medium`; typical work → Neon `medium`/`high`; harder implementations → Neon `high`/`xhigh`; complex bugs →
-Carbon `high`; architecture planning and long verification → Carbon at its highest level. Start one tier lower when
-in doubt and move up with `request_task_revision` (it can switch the model) when the result shows the task needed it.
+A reasonable policy, which the lead adapts per task: quick, routine work → `hydrogen` alone, `low`/`medium`; typical
+work → the default pair; harder implementations → planner `neon` `high` + executor `neon`; complex bugs and
+architecture → planner `carbon` `high` + executor `neon`; a second vendor's planning or review → planner `opus`. Start
+lower when in doubt and move up with `request_task_revision` (it can switch the planner, the executor and both
+efforts) when the result shows the task needed it.
 
 ## Requirements
 
@@ -109,7 +123,7 @@ git clone https://github.com/matiqueue/relay-bridge.git ~/code/relay-bridge   # 
 cd ~/code/relay-bridge
 npm install
 npm run build
-npm run doctor   # checks Node, git, agy, the sign-in, Hydrogen/Neon/Carbon and their efforts, the data directory
+npm run doctor   # checks Node, git, agy, the sign-in, every model alias, the Orchestrator, the data directory
 ```
 
 ## Register in Claude Code
@@ -141,16 +155,16 @@ plus the project's own conventions (branch naming, whether agents may push).
 
 ## Tools
 
-| Tool                    | What it does                                                                                                  |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `list_available_models` | Hydrogen, Neon and Carbon as the account has them: real ids, confirmed efforts, availability                  |
-| `delegate_task`         | starts a task asynchronously and returns its `task_id`                                                        |
-| `list_agent_tasks`      | tasks, newest first, filtered by status — including tasks started from other Claude Code sessions             |
-| `check_agent_status`    | status and live progress (steps, tool calls, last command or file, denials); `wait_seconds` waits up to 300 s |
-| `get_agent_result`      | the agent's report and the verified git facts; `log_tail` for debugging                                       |
-| `cancel_agent_task`     | interrupts the agent, then terminates it and its child processes; keeps the worktree                          |
-| `request_task_revision` | asks for changes: same branch and worktree, the same conversation when it can be resumed                      |
-| `cleanup_task_worktree` | removes a finished task's worktree if it has no uncommitted changes; keeps the branch                         |
+| Tool                    | What it does                                                                                                   |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `list_available_models` | Every alias with its roles and the Orchestrator, as the account has them: ids, confirmed efforts, availability |
+| `delegate_task`         | starts a task asynchronously and returns its `task_id`                                                         |
+| `list_agent_tasks`      | tasks, newest first, filtered by status — including tasks started from other Claude Code sessions              |
+| `check_agent_status`    | status and live progress (steps, tool calls, last command or file, denials); `wait_seconds` waits up to 300 s  |
+| `get_agent_result`      | the agent's report and the verified git facts; `log_tail` for debugging                                        |
+| `cancel_agent_task`     | interrupts the agent, then terminates it and its child processes; keeps the worktree                           |
+| `request_task_revision` | asks for changes: same branch and worktree, the same conversation when it can be resumed                       |
+| `cleanup_task_worktree` | removes a finished task's worktree if it has no uncommitted changes; keeps the branch                          |
 
 Statuses: `queued`, `running`, `completed`, `failed`, `cancelled`, `timed_out`, `awaiting_input`.
 

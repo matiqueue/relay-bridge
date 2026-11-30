@@ -39,8 +39,12 @@ npm run skill:install      # links skills/relay-bridge into ~/.claude/skills (te
 
 - **stdout is the MCP protocol.** Never write to it from the server; diagnostics go through `src/logger.ts` (stderr).
 - **No shell, ever.** Programs start through `runCommand`/`spawn` with argument arrays (`src/util/process.ts`).
-- **No hardcoded model ids.** `hydrogen`/`neon`/`carbon` are resolved from `agy models`
-  (`src/providers/antigravity/models.ts`). The families are declared once, as data, in
+- **Roles, not just models.** A task runs Antigravity's Orchestrator by default (planner `neon` + executor
+  `hydrogen`); `model` is the planner or a single model, `executor` the executor or `none`. The roles each alias may
+  play are the tuples in `src/providers/types.ts` (`SINGLE_ALIASES`, `PLANNER_ALIASES`, `EXECUTOR_ALIASES`). Claude
+  (`opus`, `sonnet`) only ever plays Orchestrator roles: never add a standalone Claude run or a fallback to Claude.
+  The roles reach the CLI as `{"orchestrator": {"planner": <label>, "executor": <label>}}` in the run's settings.
+- **No hardcoded model ids.** Every alias is resolved from `agy models` (`src/providers/antigravity/models.ts`). The families are declared once, as data, in
   `src/providers/antigravity/catalog.ts`: a new family is a catalog entry, never a new regular expression. When all
   three are available on the account, each alias uses its own family strictly; if a requested alias is missing from
   `agy models` (e.g. only `hydrogen` is available), `resolveModel` falls back to an available alias of the same vendor
