@@ -29,7 +29,8 @@ npm run test               # unit tests only (Vitest); a stand-in CLI (test/fixt
 npm run test:integration   # real Antigravity CLI runs: needs a signed-in account, uses quota, takes minutes
 npm run build              # dist/
 npm run doctor             # checks agy, the account, Hydrogen/Neon/Carbon and the data directory
-npm run stats              # local usage breakdown from ~/.relay-bridge/tasks (zero LLM tokens)
+npm run ui                 # the relay-bridge terminal UI: live flow of the agents and statistics (dist/cli/relay-bridge.js)
+npm run stats              # relay-bridge stats: local usage breakdown from ~/.relay-bridge/tasks (zero LLM tokens)
 npm run skill:install      # links skills/relay-bridge into ~/.claude/skills (test/skill.test.ts keeps it in sync)
 ```
 

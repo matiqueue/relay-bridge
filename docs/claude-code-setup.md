@@ -72,19 +72,22 @@ draft pull requests to `dev`.
 
 Replace the last sentence with the project's own conventions.
 
-## 5. Optional: quick local usage stats (`!relay-stats`)
+## 5. Optional: the `relay-bridge` command (live flow and statistics)
 
-`npm run stats` prints local usage views (`summary`, `tasks`/`sessions`, `models`, `projects`, `daily`, `full`, or a
-single `<task-id>`) straight from `~/.relay-bridge/tasks`, with composable time windows (`today`, `yesterday`, `24h`,
-`7d`, `2w`, `--since YYYY-MM-DD`) and filters (`-m`/`--model`, `-s`/`--status`, `-e`/`--effort`, `--mode`,
-`-p`/`--project`, `--sort`, `--limit`, `--json`). To run it from any Claude Code session with zero LLM tokens
-(`!relay-stats`, `!relay-stats sessions 7d`, `!relay-stats projects --sort tokens`), symlink the built CLI into a
-directory on your `PATH`, for example:
+`relay-bridge` opens an interactive terminal UI: a live, animated flow of the lead, Relay Bridge and every delegated
+agent (roles, current tool, live tokens, quota share), and the usage statistics. `relay-bridge stats` prints the
+statistics without the UI (`summary`, `tasks`/`sessions`, `models`, `projects`, `daily`, `full`, or a single
+`<task-id>`), with time windows (`today`, `yesterday`, `24h`, `7d`, `2w`, `--since YYYY-MM-DD`) and filters
+(`-m`/`--model`, `-s`/`--status`, `-e`/`--effort`, `--mode`, `-p`/`--project`, `--sort`, `--limit`, `--json`), so it
+also works from any Claude Code session with zero LLM tokens (`!relay-bridge stats`, `!relay-bridge stats tasks 7d`).
+Link the built command into a directory on your `PATH`, for example:
 
 ```bash
-chmod +x ~/code/relay-bridge/dist/cli/stats.js
-ln -sf ~/code/relay-bridge/dist/cli/stats.js ~/.local/bin/relay-stats
+ln -sf ~/code/relay-bridge/dist/cli/relay-bridge.js ~/.local/bin/relay-bridge
 ```
+
+The earlier `relay-stats` command is gone: remove its link (`rm ~/.local/bin/relay-stats`) and use
+`relay-bridge stats`.
 
 ## Updating
 

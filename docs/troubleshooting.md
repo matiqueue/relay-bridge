@@ -88,4 +88,4 @@ Each run uses your Antigravity plan's quota, per pool (Gemini, and Claude and GP
 (default one minute) and starts as soon as the pool has quota — also before the announced refill, for example after
 you switch the Antigravity account by hand. A run that hit the limit mid-turn keeps its work and continues the same
 conversation. `cancel_agent_task` drops a waiting task. To make quota last, lower `RELAY_BRIDGE_MAX_CONCURRENCY` and
-keep the default Orchestrator pair for most work; `relay-stats` shows what each task used of a weekly limit.
+keep the default Orchestrator pair for most work; `relay-bridge stats` shows what each task used of a weekly limit.

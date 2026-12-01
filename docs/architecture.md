@@ -11,6 +11,17 @@ src/
 ├── server.ts                 the MCP tools: Zod input schemas, descriptions, JSON results
 ├── config.ts                 environment configuration
 ├── errors.ts                 RelayError codes the orchestrator can act on
+├── cli/
+│   ├── relay-bridge.ts       the relay-bridge command: the terminal UI, stats, flow --once
+│   ├── stats-command.ts      relay-bridge stats (no UI, --json)
+│   └── doctor.ts             npm run doctor
+├── tui/                      the terminal UI: read-only views of the task records
+│   ├── app.ts                menu, live flow, statistics; keys and refresh timers
+│   ├── flow.ts               the flow model and its animated drawing (lead → bridge → agents)
+│   ├── views.ts              the menu and the statistics view
+│   ├── canvas.ts             a grid of styled characters the views draw on
+│   ├── screen.ts             alternate screen, raw keys, restoring the terminal
+│   └── ansi.ts               256-color palette, NO_COLOR / FORCE_COLOR
 ├── tasks/
 │   ├── manager.ts            lifecycle: validate, isolate, queue, run, supervise, finalize, revise, cancel
 │   ├── store.ts              task directories, atomic writes, the supervision lock
@@ -133,7 +144,7 @@ Two measurements, both written in the single finalize write:
 - **Tokens.** Every finished model step in the stream carries its own usage; the task adds them up over its runs
   (`progress.usage`, `outcome.usage`, with `cacheReadTokens`). The CLI's result is not used for that: for a resumed
   conversation it reports the conversation's running total (confirmed with CLI 1.5.19), which is kept as
-  `outcome.conversationUsage` when it differs. Records written before 0.3 kept that running total; `relay-stats`
+  `outcome.conversationUsage` when it differs. Records written before 0.3 kept that running total; `relay-bridge stats`
   subtracts the parent's total from such a revision.
 - **Quota.** `readQuota()` asks `agy -p /usage --output-format json`, which answers locally without a model call, and
   maps each pool to the aliases whose families its description lists. The task's pool is read before its first run
