@@ -1,5 +1,7 @@
 import path from "node:path";
 import { EFFORTS, MODEL_ALIASES, RETIRED_MODEL_ALIASES, type Effort, type ExecutionMode } from "../providers/types.js";
+import type { TokenUsage } from "../providers/types.js";
+import { ownUsage, weeklyShareUsed } from "./cost.js";
 import { redact, truncate } from "../security/redact.js";
 import { isTaskId } from "./store.js";
 import { TASK_STATUSES, type TaskRecord, type TaskStatus } from "./types.js";
@@ -68,6 +70,9 @@ export interface ModelStats {
   readonly failed: number;
   readonly tokens: number;
   readonly tokenSharePct: number;
+  /** Share of its pool's weekly limit (in %) used by the tasks that ran alone in the pool; undefined: none did. */
+  readonly quotaPct: number | undefined;
+  readonly quotaMeasured: number;
   readonly avgDurationSeconds: number | undefined;
 }
 
@@ -112,6 +117,9 @@ export interface TaskRow {
   readonly steps: number;
   readonly toolCalls: number;
   readonly tokens: number;
+  readonly cachedTokens: number;
+  /** Share of its pool's weekly limit (in %), when the task ran alone in the pool. */
+  readonly quotaPct: number | undefined;
   readonly durationSeconds: number | undefined;
   readonly project: string;
   readonly title: string;
@@ -133,9 +141,12 @@ export interface UsageStats {
     readonly input: number;
     readonly output: number;
     readonly thinking: number;
+    readonly cached: number;
     readonly total: number;
     readonly tasksWithUsage: number;
   };
+  /** Per quota pool: the weekly-limit share (in %) used by the tasks that ran alone in it. */
+  readonly quota: readonly { readonly pool: string; readonly pct: number; readonly tasks: number }[];
   readonly durationSeconds: {
     readonly total: number;
     readonly average: number | undefined;
@@ -475,8 +486,7 @@ function recordDurationSeconds(record: TaskRecord): number | undefined {
   return undefined;
 }
 
-function recordTokens(record: TaskRecord): number {
-  const usage = record.outcome?.usage;
+function usageTokens(usage: TokenUsage | undefined): number {
   if (!usage) return 0;
   return usage.totalTokens || usage.inputTokens + usage.outputTokens + usage.thinkingTokens;
 }
@@ -517,12 +527,23 @@ interface ModelBucket {
   completed: number;
   failed: number;
   tokens: number;
+  quotaShare: number;
+  quotaMeasured: number;
   durationSum: number;
   durationCount: number;
 }
 
 function emptyBucket(): ModelBucket {
-  return { tasks: 0, completed: 0, failed: 0, tokens: 0, durationSum: 0, durationCount: 0 };
+  return {
+    tasks: 0,
+    completed: 0,
+    failed: 0,
+    tokens: 0,
+    quotaShare: 0,
+    quotaMeasured: 0,
+    durationSum: 0,
+    durationCount: 0,
+  };
 }
 
 export function computeStats(
@@ -568,7 +589,11 @@ export function computeStats(
   let inputTokens = 0;
   let outputTokens = 0;
   let thinkingTokens = 0;
+  let cachedTokens = 0;
   let totalTokens = 0;
+  // A revision's parent may lie outside the window or the filters: look it up among all records
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const poolQuota = new Map<string, { share: number; tasks: number }>();
   let tasksWithUsage = 0;
   let totalDuration = 0;
   let tasksWithDuration = 0;
@@ -625,18 +650,30 @@ export function computeStats(
     if (isCompleted) dayEntry.completed++;
     if (isFailed) dayEntry.failed++;
 
-    const usage = record.outcome?.usage;
-    const taskTotalTokens = recordTokens(record);
+    const usage = ownUsage(record, record.revisionOf ? byId.get(record.revisionOf) : undefined);
+    const taskTotalTokens = usageTokens(usage);
     if (usage) {
       inputTokens += usage.inputTokens;
       outputTokens += usage.outputTokens;
       thinkingTokens += usage.thinkingTokens;
+      cachedTokens += usage.cacheReadTokens ?? 0;
       totalTokens += taskTotalTokens;
       bucket.tokens += taskTotalTokens;
       meEntry.bucket.tokens += taskTotalTokens;
       projEntry.tokens += taskTotalTokens;
       dayEntry.tokens += taskTotalTokens;
       tasksWithUsage++;
+    }
+
+    const quotaUsed = weeklyShareUsed(record.quota);
+    const quotaAlone = quotaUsed?.alone ? quotaUsed.share : undefined;
+    if (quotaAlone !== undefined && record.quota) {
+      bucket.quotaShare += quotaAlone;
+      bucket.quotaMeasured++;
+      const pool = poolQuota.get(record.quota.pool) ?? { share: 0, tasks: 0 };
+      pool.share += quotaAlone;
+      pool.tasks++;
+      poolQuota.set(record.quota.pool, pool);
     }
 
     const duration = recordDurationSeconds(record);
@@ -671,6 +708,8 @@ export function computeStats(
       steps: record.progress.steps,
       toolCalls: record.progress.toolCalls,
       tokens: taskTotalTokens,
+      cachedTokens: usage?.cacheReadTokens ?? 0,
+      quotaPct: quotaAlone !== undefined ? Math.round(quotaAlone * 1000) / 10 : undefined,
       durationSeconds: duration !== undefined ? Math.round(duration) : undefined,
       project: proj,
       title: truncate(redact(record.title), 52),
@@ -697,6 +736,8 @@ export function computeStats(
       failed: b.failed,
       tokens: b.tokens,
       tokenSharePct: roundPct(b.tokens, totalTokens),
+      quotaPct: b.quotaMeasured > 0 ? Math.round(b.quotaShare * 1000) / 10 : undefined,
+      quotaMeasured: b.quotaMeasured,
       avgDurationSeconds: b.durationCount > 0 ? Math.round(b.durationSum / b.durationCount) : undefined,
     };
   });
@@ -786,9 +827,15 @@ export function computeStats(
       input: inputTokens,
       output: outputTokens,
       thinking: thinkingTokens,
+      cached: cachedTokens,
       total: totalTokens,
       tasksWithUsage,
     },
+    quota: [...poolQuota.entries()].map(([pool, q]) => ({
+      pool,
+      pct: Math.round(q.share * 1000) / 10,
+      tasks: q.tasks,
+    })),
     durationSeconds: {
       total: Math.round(totalDuration),
       average: tasksWithDuration > 0 ? Math.round(totalDuration / tasksWithDuration) : undefined,
@@ -881,6 +928,7 @@ function renderSummarySection(stats: UsageStats): string[] {
         align: "right",
         value: (m) => (stats.tokens.total > 0 && m.tokens > 0 ? `${m.tokenSharePct.toFixed(1)}%` : "-"),
       },
+      { header: "Quota", align: "right", value: (m) => (m.quotaPct !== undefined ? `${m.quotaPct.toFixed(1)}%` : "-") },
       { header: "Avg time", align: "right", value: (m) => formatDuration(m.avgDurationSeconds) },
     ],
     stats.models,
@@ -897,8 +945,15 @@ function renderSummarySection(stats: UsageStats): string[] {
 
   if (stats.tokens.total > 0) {
     lines.push(
-      `Tokens:   ${formatTokens(stats.tokens.total)} total (${formatTokens(stats.tokens.input)} in · ${formatTokens(stats.tokens.output)} out · ${formatTokens(stats.tokens.thinking)} thinking)`,
+      `Tokens:   ${formatTokens(stats.tokens.total)} total (${formatTokens(stats.tokens.input)} in · ${formatTokens(stats.tokens.output)} out · ${formatTokens(stats.tokens.thinking)} thinking)${stats.tokens.cached > 0 ? ` · ${formatTokens(stats.tokens.cached)} read from cache` : ""}`,
     );
+  }
+
+  if (stats.quota.length > 0) {
+    const poolParts = stats.quota.map(
+      (q) => `${q.pool} ${q.pct.toFixed(1)}% (${q.tasks} task${q.tasks === 1 ? "" : "s"})`,
+    );
+    lines.push(`Quota:    ${poolParts.join(" · ")} of a weekly limit, by tasks that had their pool to themselves`);
   }
 
   if (stats.byEffort.length > 0) {
@@ -1005,6 +1060,7 @@ function renderTasksSection(stats: UsageStats, limit: number): string[] {
       { header: "Status", value: (t) => t.status },
       { header: "Tools", align: "right", value: (t) => String(t.toolCalls) },
       { header: "Tokens", align: "right", value: (t) => (t.tokens > 0 ? formatTokens(t.tokens) : "-") },
+      { header: "Quota", align: "right", value: (t) => (t.quotaPct !== undefined ? `${t.quotaPct.toFixed(1)}%` : "-") },
       { header: "Time", align: "right", value: (t) => formatDuration(t.durationSeconds) },
       { header: "Project", value: (t) => truncate(t.project, 20) },
       { header: "Title", value: (t) => truncate(t.title, 36) },
@@ -1054,10 +1110,11 @@ export function formatStatsTable(stats: UsageStats, version: string, view: Stats
   return `${lines.join("\n")}\n`;
 }
 
-export function formatTaskDetail(record: TaskRecord, version: string): string {
+export function formatTaskDetail(record: TaskRecord, version: string, parent?: TaskRecord): string {
   const duration = recordDurationSeconds(record);
-  const usage = record.outcome?.usage;
-  const totalTokens = recordTokens(record);
+  const usage = ownUsage(record, parent);
+  const totalTokens = usageTokens(usage);
+  const quota = weeklyShareUsed(record.quota);
   const lines = [
     `Relay Bridge ${version} — task ${record.id}`,
     "",
@@ -1070,7 +1127,12 @@ export function formatTaskDetail(record: TaskRecord, version: string): string {
   ];
   if (usage) {
     lines.push(
-      `Tokens:   ${formatTokens(totalTokens)} total (${formatTokens(usage.inputTokens)} in · ${formatTokens(usage.outputTokens)} out · ${formatTokens(usage.thinkingTokens)} thinking)`,
+      `Tokens:   ${formatTokens(totalTokens)} total (${formatTokens(usage.inputTokens)} in · ${formatTokens(usage.outputTokens)} out · ${formatTokens(usage.thinkingTokens)} thinking)${usage.cacheReadTokens ? ` · ${formatTokens(usage.cacheReadTokens)} read from cache` : ""}`,
+    );
+  }
+  if (record.quota && quota) {
+    lines.push(
+      `Quota:    ${(quota.share * 100).toFixed(1)}% of the ${record.quota.pool} weekly limit${quota.alone ? "" : ` (with ${record.quota.overlappingTasks ?? "other"} overlapping task${record.quota.overlappingTasks === 1 ? "" : "s"})`}`,
     );
   }
   if (record.git) {

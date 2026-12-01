@@ -13,6 +13,7 @@ import {
   type ModelAlias,
   type ProviderDescription,
   type ProviderEvent,
+  type QuotaSnapshot,
   type ResolvedModel,
   type RunHandle,
   type RunSpec,
@@ -21,6 +22,7 @@ import { MODEL_CATALOG } from "./catalog.js";
 import { parseAgyEventLine } from "./events.js";
 import { effortRank, otherModels, parseEffortProbe, parseModelList, resolveAlias } from "./models.js";
 import { buildSessionSettings } from "./policy.js";
+import { parseUsage } from "./quota.js";
 
 const AUTH_HINT = /auth|sign[ -]?in|log[ -]?in|credential|unauthori[sz]ed|401/i;
 
@@ -259,6 +261,18 @@ export class AntigravityProvider implements AgentProvider {
         closeSync(err);
       }
     });
+  }
+
+  /** `agy -p /usage` answers locally, without a model call and without using quota. */
+  async readQuota(): Promise<QuotaSnapshot | undefined> {
+    try {
+      const description = await this.describe();
+      const usage = await this.agy(["-p", "/usage", "--output-format", "json"], 30_000);
+      if (usage.exitCode !== 0) return undefined;
+      return parseUsage(usage.stdout, Object.values(description.aliases), new Date().toISOString());
+    } catch {
+      return undefined;
+    }
   }
 
   parseEventLine(line: string): ProviderEvent | undefined {

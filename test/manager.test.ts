@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RelayError } from "../src/errors.js";
 import { AntigravityProvider } from "../src/providers/antigravity/provider.js";
 import { ProviderRegistry } from "../src/providers/registry.js";
+import { weeklyShareUsed } from "../src/tasks/cost.js";
 import { TaskManager } from "../src/tasks/manager.js";
 import { TaskStore } from "../src/tasks/store.js";
 import type { GitVerification, ReadOnlyVerification } from "../src/tasks/types.js";
@@ -534,6 +535,41 @@ describe("restarts and several instances", () => {
 });
 
 describe("revisions and clean-up", () => {
+  it("records the task's own usage and its pool's quota before and after its runs", async () => {
+    const quotaFile = path.join(tempDir(), "gemini-weekly");
+    writeFileSync(quotaFile, "0.5");
+    process.env.FAKE_AGY_QUOTA_FILE = quotaFile;
+    try {
+      const { manager } = await harness(testConfig());
+      const first = await manager.waitFor((await manager.delegate(request({ workingDirectory: makeRepo() }))).id, 20);
+      expect(first.status).toBe("completed");
+      expect(first.outcome?.usage).toMatchObject({ inputTokens: 1200, cacheReadTokens: 3000 });
+      expect(first.outcome?.conversationUsage).toBeUndefined();
+      expect(first.quota).toMatchObject({ pool: "Gemini Models", overlappingTasks: 0 });
+      expect(weeklyShareUsed(first.quota)).toEqual({ share: expect.closeTo(0.02, 6), alone: true });
+
+      // The resumed conversation's result reports its running total; the task keeps what its own run used
+      const revision = await manager.revise({
+        taskId: first.id,
+        instructions: "Add one more change on top. [[fake:commit]]",
+        model: undefined,
+        effort: undefined,
+        continueConversation: true,
+        push: undefined,
+        openPullRequest: undefined,
+        timeoutMinutes: undefined,
+      });
+      const done = await manager.waitFor(revision.id, 20);
+      expect(done.outcome?.usage?.inputTokens).toBe(1200);
+      expect(done.outcome?.conversationUsage?.inputTokens).toBe(101_200);
+      // Measured from the revision's own start: one run's 0.02, not the parent's as well
+      expect(done.quota?.since).not.toBe(first.quota?.since);
+      expect(weeklyShareUsed(done.quota)?.share).toBeCloseTo(0.02, 6);
+    } finally {
+      delete process.env.FAKE_AGY_QUOTA_FILE;
+    }
+  });
+
   it("continues on the same branch and worktree, resuming the conversation", async () => {
     const record = tempDir();
     const { manager } = await harness();

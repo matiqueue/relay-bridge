@@ -40,6 +40,31 @@ describe("parseAgyEventLine", () => {
     expect(event?.kind === "step" && event.toolError).toMatch(/deny rule/);
   });
 
+  it("reads a finished model step's own usage, cached input included", () => {
+    const step = (state: string) =>
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 12,
+          state,
+          step_type: "agent_response",
+          usage: {
+            input_tokens: 423,
+            output_tokens: 3,
+            thinking_tokens: 0,
+            cache_read_tokens: 32525,
+            total_tokens: 426,
+          },
+        },
+      });
+    expect(parseAgyEventLine(step("DONE"))).toMatchObject({
+      kind: "step",
+      usage: { inputTokens: 423, outputTokens: 3, thinkingTokens: 0, cacheReadTokens: 32525, totalTokens: 426 },
+    });
+    expect(parseAgyEventLine(step("ACTIVE"))).toMatchObject({ kind: "step", usage: undefined });
+    expect(parseAgyEventLine(RESULT)).toMatchObject({ usage: { cacheReadTokens: 50676 } });
+  });
+
   it("keeps streaming text deltas", () => {
     expect(parseAgyEventLine(DELTA)).toMatchObject({ kind: "step", done: false, textDelta: "Created hello" });
   });

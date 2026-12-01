@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { weeklyShareUsed } from "./cost.js";
 import type { TaskStore } from "./store.js";
 import { isFinished, type TaskRecord } from "./types.js";
 
@@ -154,7 +155,9 @@ export async function resultView(record: TaskRecord, store: TaskStore, options: 
           exit_code: record.outcome.exitCode,
           error_code: record.outcome.errorCode,
           error: record.outcome.error,
+          // What this task's own runs used; a resumed conversation's running total is not counted again
           usage: record.outcome.usage,
+          quota_used: quotaUsedView(record),
           // The free-text answer only when there is no structured report
           response: record.report ? undefined : record.outcome.response,
         }
@@ -164,6 +167,18 @@ export async function resultView(record: TaskRecord, store: TaskStore, options: 
     log_tail: options.logTail > 0 ? await logTail(store, record.id, options.logTail) : undefined,
   };
   return view;
+}
+
+/** The share of the pool's weekly limit the task used, when the provider reported its quota around the runs. */
+function quotaUsedView(record: TaskRecord) {
+  const used = weeklyShareUsed(record.quota);
+  if (!record.quota || !used) return undefined;
+  return {
+    pool: record.quota.pool,
+    weekly_limit_pct: Math.round(used.share * 1000) / 10,
+    // Other tasks of the pool ran at the same time: their usage is in the share too
+    shared_with_tasks: used.alone ? 0 : (record.quota.overlappingTasks ?? undefined),
+  };
 }
 
 async function logTail(store: TaskStore, id: string, lines: number): Promise<string[]> {

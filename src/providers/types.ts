@@ -84,6 +84,8 @@ export type ProviderEvent =
       readonly toolError: string | undefined;
       readonly textDelta: string | undefined;
       readonly permissionDenied: string | undefined;
+      /** What this model step used; the steps of one run add up to the run's usage. */
+      readonly usage?: TokenUsage | undefined;
     }
   | {
       readonly kind: "result";
@@ -101,7 +103,33 @@ export interface TokenUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly thinkingTokens: number;
+  /** Input read from the provider's prompt cache, on top of `inputTokens` (absent in records before 0.3). */
+  readonly cacheReadTokens?: number | undefined;
   readonly totalTokens: number;
+}
+
+/** One limit of a quota pool, e.g. the weekly limit. */
+export interface QuotaWindow {
+  /** The provider's name for the window, e.g. "weekly" or "5h". */
+  readonly window: string;
+  /** 0 (exhausted) to 1 (untouched); undefined when the provider does not say. */
+  readonly remainingFraction: number | undefined;
+  readonly resetsAt: string | undefined;
+  /** The window does not apply right now (e.g. the five-hour limit while the weekly one is exhausted). */
+  readonly disabled: boolean;
+}
+
+/** Models that share one quota, e.g. all Gemini models of an Antigravity account. */
+export interface QuotaPool {
+  readonly name: string;
+  /** The aliases whose models draw on this pool. */
+  readonly aliases: readonly ModelAlias[];
+  readonly windows: readonly QuotaWindow[];
+}
+
+export interface QuotaSnapshot {
+  readonly takenAt: string;
+  readonly pools: readonly QuotaPool[];
 }
 
 /** Everything a provider needs to start one run. Paths are absolute. */
@@ -143,6 +171,8 @@ export interface AgentProvider {
    */
   resolveModel(alias: ModelAlias, effort: Effort): Promise<ResolvedModel>;
   start(spec: RunSpec): Promise<RunHandle>;
+  /** The account's quota right now, without a model call; undefined when the provider cannot tell. Never throws. */
+  readQuota(): Promise<QuotaSnapshot | undefined>;
   parseEventLine(line: string): ProviderEvent | undefined;
   /** A string that identifies the provider's process in `ps` output (used to detect PID reuse). */
   readonly processMarker: string;
