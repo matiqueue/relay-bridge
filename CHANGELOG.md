@@ -20,6 +20,10 @@
 * **tasks:** wait for quota instead of failing, then resume ([35d0481](https://github.com/matiqueue/relay-bridge/commit/35d0481306d27401753de249052ed6e63e44094d))
 
 
+### Security
+
+* **policy:** write the regex deny rules in the word syntax the Antigravity CLI evaluates; until now they never matched, so pushes to integration branches, force flags after the branch name and file writes in read-only tasks are enforced only from this release ([98e38c6](https://github.com/matiqueue/relay-bridge/commit/98e38c6))
+
 ### Bug Fixes
 
 * **providers:** count only the CLI's permission check as a denial ([ce389fd](https://github.com/matiqueue/relay-bridge/commit/ce389fdd3fbdc5f55efa3eb9befbd9d58bae25bc))
