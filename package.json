@@ -1,6 +1,6 @@
 {
   "name": "relay-bridge",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A local MCP server that lets Claude Code delegate real repository work to the Google Antigravity CLI's agents (by default the Orchestrator's planner and executor), with a terminal UI that shows them at work, live.",
   "private": true,
   "license": "UNLICENSED",
