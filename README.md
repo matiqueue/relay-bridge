@@ -1,9 +1,10 @@
 # Relay Bridge
 
-A local [MCP](https://modelcontextprotocol.io) server that lets **Claude Code delegate real repository work to
-other AI coding agents** — starting with **Gemini through the Google Antigravity CLI**.
+A local [MCP](https://modelcontextprotocol.io) server that lets **Claude Code delegate real repository work to the
+agents of the Google Antigravity CLI** — by default **Antigravity's Orchestrator**, a planner and an executor working
+in one conversation — and a terminal UI, `relay-bridge`, that **shows them at work, live**.
 
-Claude stays the tech lead: it plans, decides, reviews and integrates. Gemini becomes a contractor it can hand
+Claude stays the tech lead: it plans, decides, reviews and integrates. Antigravity's agents become a contractor it can hand
 well-defined tickets to — "port this repository's lint and CI setup to that one", "implement this endpoint with
 tests", "find out why this test is flaky" — and that does the work on its own: reads the code, edits files, runs the
 checks, fixes what it broke, commits on its own branch, pushes it if allowed and reports back. Claude gets a
@@ -12,9 +13,9 @@ structured report plus facts Relay Bridge verified itself, reviews the diff, and
 ```
 ┌──────────────┐  MCP (stdio)  ┌──────────────┐  agy -p … --output-format stream-json  ┌──────────────────┐
 │ Claude Code  │──────────────▶│ Relay Bridge │───────────────────────────────────────▶│ Antigravity CLI  │
-│ (the lead)   │◀──────────────│  task runner │◀───────── events, structured report ───│ Gemini (Hydrogen,│
-└──────────────┘  task ids,    └──────┬───────┘                                        │ Neon, Carbon) in │
-                  status,             │ git worktree add, verify commits/push           │ a sandbox        │
+│ (the lead)   │◀──────────────│  task runner │◀───────── events, structured report ───│ Orchestrator:    │
+└──────────────┘  task ids,    └──────┬───────┘                                        │ planner→executor │
+                  status,             │ git worktree add, verify commits/push           │ in a sandbox     │
                   results             ▼                                                 └────────┬─────────┘
                                ┌──────────────┐        edits, tests, commits, push               │
                                │ your repo    │◀─────────────────────────────────────────────────┘
@@ -219,13 +220,32 @@ permission denials. Several tasks can run at once (`RELAY_BRIDGE_MAX_CONCURRENCY
 adopts them.
 
 To inspect local usage across models, sessions/tasks, projects and days without spending any model tokens, run
-`npm run stats` (or `relay-stats [summary|tasks|models|projects|daily|full|<task-id>] [today|7d|24h|2w] [-m …] [-s …] [-p …] [--sort …] [--json]`;
-inside Claude Code, `!relay-stats` runs it locally in the shell).
+`relay-bridge stats [summary|tasks|models|projects|daily|full|<task-id>] [today|7d|24h|2w] [-m …] [-s …] [-p …] [--sort …] [--json]`
+(or `npm run stats`; inside Claude Code, `!relay-bridge stats` runs it locally in the shell).
+
+### The `relay-bridge` terminal UI
+
+`relay-bridge` (or `npm run ui`) opens a colored, full-screen UI in your terminal with two views:
+
+- **Live flow** — the lead (Claude Code) feeds Relay Bridge, which branches out to every delegated agent. An
+  Orchestrator agent shows its planner handing over to its executor. Running agents animate, and every card shows the
+  roles and efforts, the agent's current tool, its live tokens (in, out, read from the cache), steps and tool calls,
+  elapsed time and its share of the weekly quota; a task waiting for quota says so. The bridge shows how much of each
+  quota pool is left.
+- **Statistics** — the `relay-bridge stats` views, switched with ←/→, with time windows on `t`/`w`/`a`.
+
+It only reads (`~/.relay-bridge/tasks` about once a second, `agy -p /usage` once a minute, no model call) and never
+changes a task. `relay-bridge flow` opens the flow directly, `relay-bridge flow --once` prints one frame, and
+`RELAY_BRIDGE_LEAD_NAME` names the lead (for example `"Claude Opus 5.5"`). Install the command once, after building:
+
+```bash
+ln -sf "$PWD/dist/cli/relay-bridge.js" ~/.local/bin/relay-bridge   # any directory on your PATH
+```
 
 Tokens are what each task's own runs used, input read from the prompt cache shown apart: a revision that resumes a
 conversation is not charged its parent's tokens again. The real currency is the quota, though: Antigravity bills it per
 pool (Gemini, and Claude and GPT) in proportion to the cost of the tokens. Relay Bridge reads the pool's weekly limit
-before and after every task (`agy -p /usage`, no model call), so `relay-stats` and `get_agent_result` show the share
+before and after every task (`agy -p /usage`, no model call), so `relay-bridge stats` and `get_agent_result` show the share
 of a weekly limit a task used — exactly for tasks that had their pool to themselves, marked when others ran alongside.
 
 ## Worktrees and branches
