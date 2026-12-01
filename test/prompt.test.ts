@@ -43,6 +43,25 @@ describe("buildBrief", () => {
     expect(pr).toContain("gh pr create --draft --base dev --head flow/feature/012-csv-export");
     expect(pr).toContain("--body-file");
     expect(pr).toContain("a file in `/state/tasks/rb-1/tmp`");
+    expect(pr).toContain("without a number, URL or branch it edits the pull request of your branch");
+    expect(buildBrief(modify)).not.toContain("gh pr edit");
+  });
+
+  it("explains which command lines can leave the sandbox, so a turn does not end at an approval", () => {
+    const brief = buildBrief(modify);
+    expect(brief).toContain("Outside the sandbox a command line runs only when every command in it is pre-approved.");
+    expect(brief).toContain("`git add 'app/(panel)/page.tsx'`");
+    expect(brief).toContain("Never request BypassSandbox for it");
+    expect(brief).toContain("not to /tmp or another system directory");
+    expect(brief).toContain("Not available in this run: `gh api`, `gh auth`");
+    const readOnly = buildBrief({
+      ...modify,
+      mode: "read_only",
+      workspace: "/state/tasks/rb-1/workspace",
+      git: undefined,
+    });
+    expect(readOnly).toContain("Do not request BypassSandbox");
+    expect(readOnly).not.toContain("git add 'app/(panel)/page.tsx'");
   });
 
   it("tells a read-only agent where the repository is and that its output is the report", () => {

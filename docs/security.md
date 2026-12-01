@@ -77,22 +77,42 @@ runs. `test/policy.test.ts` checks every rule with an emulation of this matching
 own); the sandbox confines it instead: no network beyond the registry and GitHub hosts, no writes outside the
 workspace.
 
-Depending on the task: `git push` and `gh pr create` are denied unless `push` / `open_pull_request` are set;
-`git commit` is denied when `commit: false`.
+Depending on the task: `git push`, `gh pr create` and `gh pr edit` are denied unless `push` / `open_pull_request` are
+set; `git commit` is denied when `commit: false`.
 
-Allowed to run outside the sandbox without a prompt (modify): `git` (minus the above), `gh pr create/view/list/diff/
-checks/status`, `gh issue view/list`, `gh repo view`, dependency installs (`npm ci`, `npm install`, `pnpm install`,
-`yarn install`, `bun install`), plus `RELAY_BRIDGE_EXTRA_ALLOW`. In read-only runs only the `gh` reading commands
-(`gh pr view/list/diff/checks`, `gh issue view/list`, `gh repo view`) may leave the sandbox — a broad list would let a
-command such as `cat` read `~/.ssh` outside it. Everything else runs inside the sandbox
-(`toolPermission: proceed-in-sandbox`), where a write to a read-only repository simply fails.
+Allowed to run outside the sandbox without a prompt (modify): `git` (minus the above), `gh pr create/status`, the
+network reads (`gh pr view/list/diff/checks`, `gh issue view/list`, `gh repo view/list`, `npm view`, `pnpm view`),
+dependency installs (`npm ci`, `npm install`, `pnpm install`, `yarn install`, `bun install`), `gh pr edit` when the
+task may open a pull request, plus `RELAY_BRIDGE_EXTRA_ALLOW`. In read-only runs only the network reads may leave the
+sandbox — a broad list would let a command such as `cat` read `~/.ssh` outside it. Everything else, the project's
+checks, tests and builds included, runs inside the sandbox (`toolPermission: proceed-in-sandbox`), where a write to a
+read-only repository simply fails.
 
-A command that needs an approval nobody can give in headless mode is denied by the CLI, and Antigravity CLI 1.5.15
-then ends the agent's turn without an answer. The allow rules match plain command lines only: a command that leaves
-the sandbox with `$(...)`, backticks or a heredoc in it is denied, so the brief tells agents to pass long text as a
-file (`gh pr create --body-file`). Relay Bridge detects this, resumes the same conversation and tells the
-agent the command was denied and to finish without it (at most twice; then the task fails with the denied commands
-in its error).
+Why the additions are safe:
+
+- `npm view`, `pnpm view`, `gh repo list` only read a registry or GitHub; they run no package scripts and write
+  nothing local.
+- `gh pr edit` is meant for the task's own pull request: without a selector it edits the pull request of the current
+  branch. Deny rules refuse a selector as the first argument (a number, a URL or a branch), a number or URL anywhere,
+  and any change of the base, the reviewers or the assignees. A branch name placed after the flags cannot be told
+  apart from a flag's value in the CLI's word syntax, so that form is only ruled out by the brief; what it could reach
+  is the title, description and labels of another pull request, which GitHub shows the edit history of.
+- Still denied: `gh api` (it can write anything the token can, and a GraphQL mutation can hide in a query file),
+  `gh auth`, and merging, closing or reviewing pull requests.
+
+How the CLI (1.5.19, verified with probe runs) applies these rules to a command line outside the sandbox: it passes
+only when every command in it is allowed (`git status && git log` passes, `git status && ls` does not); a redirection
+(`git log > file`), `$(...)`, backticks, a heredoc or an unquoted or backslash-escaped `(`, `)`, `[`, `]` make it need
+an approval. Single-quoted paths pass. A prefix rule therefore never lets a redirection write outside the sandbox.
+
+A command that needs an approval nobody can give in headless mode is denied by the CLI, which then ends the agent's
+turn without an answer (a command a deny rule matches is refused too, but the agent keeps its turn). The brief tells
+agents to run helpers such as `echo` or `ls` separately, to single-quote paths with special characters, to pass long
+text as a file (`gh pr create --body-file`) and never to ask to leave the sandbox for checks or builds. When a turn
+still ends that way, Relay Bridge detects it, resumes the same conversation and tells the agent the command was denied
+and to finish without it (at most twice; then the task fails with the denied commands in its error). Only the tool
+error the CLI's permission check writes counts as a denial; "permission denied" in a command's output (the OS, a test,
+a docker socket) does not.
 
 ### 5. Processes
 

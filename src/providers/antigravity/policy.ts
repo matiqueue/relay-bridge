@@ -17,6 +17,11 @@ import { oneOf, wordAnywhereAfter, wordsRule } from "./command-rules.js";
  * workspace and paths allowed under write_file are writable, paths under read_file are mounted read-only and the
  * network is limited to read_url domains. A `command` allow rule lets that command run outside the sandbox without
  * a prompt — that is how git (which writes the shared .git directory of a worktree), gh and dependency installs work.
+ *
+ * How the CLI (1.5.19) applies a prefix rule outside the sandbox: a command line passes only when every command in it
+ * is allowed (`git status && git log` passes, `git status && ls` does not), and a redirection (`> file`) or an
+ * unquoted or backslash-escaped `(`, `)`, `[`, `]` makes it need an approval, which headless mode denies, ending the
+ * turn. Single-quoted paths pass. So a prefix rule never lets a redirection write outside the sandbox.
  */
 export interface PolicyInput {
   readonly mode: ExecutionMode;
@@ -148,17 +153,25 @@ const ALWAYS_DENIED_WORD_RULES = [
   ...wordAnywhereAfter(["rm"], ROOT_OR_HOME),
 ];
 
-const MODIFY_ALLOWED_COMMANDS = [
-  "git",
-  "gh pr create",
+/** Commands that only read from GitHub or a package registry: they need the network, never write anything local. */
+const NETWORK_READ_COMMANDS = [
   "gh pr view",
   "gh pr list",
   "gh pr diff",
   "gh pr checks",
-  "gh pr status",
   "gh issue view",
   "gh issue list",
   "gh repo view",
+  "gh repo list",
+  "npm view",
+  "pnpm view",
+];
+
+const MODIFY_ALLOWED_COMMANDS = [
+  "git",
+  "gh pr create",
+  "gh pr status",
+  ...NETWORK_READ_COMMANDS,
   "npm ci",
   "npm install",
   "npm i",
@@ -170,14 +183,23 @@ const MODIFY_ALLOWED_COMMANDS = [
 
 // Read-only runs: every command runs in the sandbox, where the repository is mounted read-only. Only commands that
 // need the network may leave it (a broad list here would let e.g. `cat` read ~/.ssh outside the sandbox).
-const READ_ONLY_ALLOWED_COMMANDS = [
-  "gh pr view",
-  "gh pr list",
-  "gh pr diff",
-  "gh pr checks",
-  "gh issue view",
-  "gh issue list",
-  "gh repo view",
+const READ_ONLY_ALLOWED_COMMANDS = NETWORK_READ_COMMANDS;
+
+/**
+ * `gh pr edit` without a selector edits the pull request of the current branch: the task's own. The rules refuse a
+ * selector as the first argument (a number, a URL, a branch) and a number or URL anywhere, and any change of the base,
+ * the reviewers or the assignees, which are the lead's. A branch name after the flags cannot be told apart from a
+ * flag's value in the CLI's word syntax: the brief asks for flags only. A denied edit does not end the turn: the agent
+ * sees the deny rule and can run the command again without the selector.
+ */
+const PR_EDIT = ["gh", "pr", "edit"];
+const OWN_PULL_REQUEST_EDITS_ONLY = [
+  wordsRule(...PR_EDIT, "[^-].*"),
+  ...wordAnywhereAfter(PR_EDIT, "(#?[0-9]+|https?://.*)"),
+  ...wordAnywhereAfter(
+    PR_EDIT,
+    oneOf(["-B", "--base(=.*)?", "--(add|remove)-reviewer(=.*)?", "--(add|remove)-assignee(=.*)?"]),
+  ),
 ];
 
 const GIT_WRITING_SUBCOMMANDS = oneOf([
@@ -249,9 +271,14 @@ export function buildPolicy(input: PolicyInput): AgentPolicy {
   allow.push(...MODIFY_ALLOWED_COMMANDS.map(command));
   allow.push(...REGISTRY_DOMAINS.map((domain) => `read_url(${domain})`));
   allow.push(...input.extraAllowRules);
-  if (!input.allowCommit) deny.push(command("git commit"), command("git push"), command("gh pr create"));
-  if (!input.allowPush) deny.push(command("git push"), command("gh pr create"));
-  if (!input.allowPullRequest) deny.push(command("gh pr create"));
+  if (!input.allowCommit) deny.push(command("git commit"), command("git push"));
+  if (!input.allowPush) deny.push(command("git push"));
+  if (input.allowCommit && input.allowPush && input.allowPullRequest) {
+    allow.push(command("gh pr edit"));
+    deny.push(...OWN_PULL_REQUEST_EDITS_ONLY);
+  } else {
+    deny.push(command("gh pr create"), command("gh pr edit"));
+  }
   return { allow: unique(allow), deny: unique(deny) };
 }
 

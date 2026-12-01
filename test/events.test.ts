@@ -32,6 +32,46 @@ describe("parseAgyEventLine", () => {
     );
   });
 
+  it("recognises the CLI's denial in the tool error (1.5.19), never in a command's output", () => {
+    const denied = JSON.stringify({
+      event: "step_update",
+      step_update: {
+        step_index: 6,
+        state: "ERROR",
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: {
+          name: "run_command",
+          parameters: { CommandLine: "gh api user" },
+          error: {
+            type: "TOOL_ERROR",
+            message:
+              'permission check failed for unsandboxed "gh api user": Permission denied for unsandboxed(gh api user). Matches user-configured deny rule.',
+          },
+        },
+      },
+    });
+    expect(parseAgyEventLine(denied)).toMatchObject({
+      permissionDenied: expect.stringMatching(/^permission check failed/),
+    });
+
+    const testOutput = JSON.stringify({
+      event: "step_update",
+      step_update: {
+        step_index: 7,
+        state: "DONE",
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: {
+          name: "run_command",
+          parameters: { CommandLine: "pnpm test" },
+          output: "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock",
+        },
+      },
+    });
+    expect(parseAgyEventLine(testOutput)).toMatchObject({ permissionDenied: undefined });
+  });
+
   it("recognises a permission denial", () => {
     const event = parseAgyEventLine(DENIED);
     expect(event?.kind === "step" && event.permissionDenied).toMatch(
