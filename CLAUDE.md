@@ -40,9 +40,11 @@ npm run skill:install      # links skills/relay-bridge into ~/.claude/skills (te
 - **stdout is the MCP protocol.** Never write to it from the server; diagnostics go through `src/logger.ts` (stderr).
 - **No shell, ever.** Programs start through `runCommand`/`spawn` with argument arrays (`src/util/process.ts`).
 - **No hardcoded model ids.** `hydrogen`/`neon`/`carbon` are resolved from `agy models`
-  (`src/providers/antigravity/models.ts`). When all three are available on the account, each alias uses its own family
-  strictly; if a requested alias is missing from `agy models` (e.g. only `hydrogen` is available), `resolveModel` falls
-  back to an available alias and logs a warning on the task. `argon` is retired: never re-add it, and never map an old
+  (`src/providers/antigravity/models.ts`). The families are declared once, as data, in
+  `src/providers/antigravity/catalog.ts`: a new family is a catalog entry, never a new regular expression. When all
+  three are available on the account, each alias uses its own family strictly; if a requested alias is missing from
+  `agy models` (e.g. only `hydrogen` is available), `resolveModel` falls back to an available alias of the same vendor
+  and logs a warning on the task. `argon` is retired: never re-add it, and never map an old
   record's alias to another model silently (`RETIRED_MODEL_ALIASES` only names the successor in errors).
 - **Policy regexes are RE2** (the CLI is a native binary): no lookahead, no backreferences. `test/policy.test.ts`
   checks the deny list against real command lines — extend it with every rule you add.

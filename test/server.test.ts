@@ -53,14 +53,15 @@ describe("MCP server", () => {
     const { body } = await call(client, "list_available_models");
     const models = body.providers[0].models as {
       alias: string;
+      vendor: string;
       available: boolean;
       efforts: string[];
       variants: { model_id: string }[];
     }[];
-    expect(models.map((m) => [m.alias, m.available, m.efforts])).toEqual([
-      ["hydrogen", true, ["low", "medium", "high", "xhigh"]],
-      ["neon", true, ["low", "medium", "high", "xhigh"]],
-      ["carbon", true, ["low", "medium", "high"]],
+    expect(models.map((m) => [m.alias, m.vendor, m.available, m.efforts])).toEqual([
+      ["hydrogen", "Gemini", true, ["low", "medium", "high", "xhigh"]],
+      ["neon", "Gemini", true, ["low", "medium", "high", "xhigh"]],
+      ["carbon", "Gemini", true, ["low", "medium", "high"]],
     ]);
     expect(models[1]?.variants.map((v) => v.model_id)).toContain("gemini-4-neon-xhigh");
     expect(models.flatMap((m) => m.variants.map((v) => v.model_id)).some((id) => id.includes("argon"))).toBe(false);

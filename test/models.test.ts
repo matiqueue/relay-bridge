@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MODEL_CATALOG } from "../src/providers/antigravity/catalog.js";
 import { otherModels, parseEffortProbe, parseModelList, resolveAlias } from "../src/providers/antigravity/models.js";
 import { MODEL_ALIASES } from "../src/providers/types.js";
 
@@ -98,7 +99,7 @@ describe("resolveAlias", () => {
     const carbon = resolveAlias(withoutCarbon, "carbon");
     expect(carbon.available).toBe(false);
     expect(carbon.variants).toEqual([]);
-    expect(carbon.note).toMatch(/No Gemini carbon model/);
+    expect(carbon.note).toMatch(/No Gemini Carbon model/);
   });
 
   it("lists the remaining models for transparency", () => {
@@ -113,6 +114,20 @@ describe("resolveAlias", () => {
       "Gemini 3.8 Flash (High)",
       "Claude Opus 5.5 (High)",
     ]);
+  });
+});
+
+describe("MODEL_CATALOG", () => {
+  it("has exactly one entry per alias", () => {
+    expect(Object.keys(MODEL_CATALOG).sort()).toEqual([...MODEL_ALIASES].sort());
+  });
+
+  it("only falls back within the same vendor, never to itself", () => {
+    for (const alias of MODEL_ALIASES) {
+      const { vendor, fallbacks } = MODEL_CATALOG[alias];
+      expect(fallbacks, alias).not.toContain(alias);
+      for (const fallback of fallbacks) expect(MODEL_CATALOG[fallback].vendor, `${alias} -> ${fallback}`).toBe(vendor);
+    }
   });
 });
 
