@@ -110,6 +110,9 @@ Types (`commitlint.config.mjs`): `feat`, `fix`, `refactor`, `perf`, `chore`, `do
 `ci`, `build`, `revert`. Header up to 72 characters, no full stop. `feat!:` or a `BREAKING CHANGE:` footer bumps the
 major version. Prefer small, logical commits over one large one.
 
+The changelog (`changelog-sections` in `release-please-config.json`) lists `feat`, `fix`, `security`, `perf`,
+`refactor` and `revert` commits; `docs`, `chore`, `test`, `build`, `ci` and `spike` stay out of it.
+
 ## 5. Hooks (husky)
 
 `npm install` installs them (`prepare`).
