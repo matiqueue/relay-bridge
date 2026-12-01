@@ -24,6 +24,13 @@ function orchestratorView(record: TaskRecord) {
   };
 }
 
+/** Why a queued task has not started: today only an exhausted quota pool. */
+function waitingView(record: TaskRecord) {
+  const w = record.waiting;
+  if (!w || record.status !== "queued") return undefined;
+  return { reason: w.reason, pool: w.pool, resets_at: w.resetsAt, since: w.since };
+}
+
 export function summaryView(record: TaskRecord) {
   return {
     task_id: record.id,
@@ -32,6 +39,7 @@ export function summaryView(record: TaskRecord) {
     model: record.model.alias,
     effort: record.effort,
     executor: record.orchestrator?.executor.alias,
+    waiting_for: waitingView(record),
     execution_mode: record.mode,
     working_directory: record.workingDirectory,
     branch: record.git?.branch,
@@ -52,6 +60,7 @@ export function statusView(record: TaskRecord) {
     model: { alias: record.model.alias, id: record.model.id, label: record.model.label },
     effort: record.effort,
     orchestrator: orchestratorView(record),
+    waiting_for: waitingView(record),
     execution_mode: record.mode,
     isolation: record.isolation,
     working_directory: record.workingDirectory,
@@ -88,6 +97,9 @@ export function statusView(record: TaskRecord) {
 function nextStep(record: TaskRecord): string {
   switch (record.status) {
     case "queued":
+      if (record.waiting) {
+        return `Waiting for the ${record.waiting.pool ?? "model"} quota${record.waiting.resetsAt ? ` (expected back ${record.waiting.resetsAt})` : ""}: the task starts or continues its conversation by itself once the pool has quota again. Do other work meanwhile; cancel_agent_task drops it.`;
+      }
       return "Waiting for a free slot (RELAY_BRIDGE_MAX_CONCURRENCY). check_agent_status with wait_seconds to wait.";
     case "running":
       return "Still working. Do other work and check back, or call check_agent_status with wait_seconds (up to 300) to wait.";

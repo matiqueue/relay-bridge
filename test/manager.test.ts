@@ -7,7 +7,7 @@ import { ProviderRegistry } from "../src/providers/registry.js";
 import { weeklyShareUsed } from "../src/tasks/cost.js";
 import { TaskManager } from "../src/tasks/manager.js";
 import { TaskStore } from "../src/tasks/store.js";
-import type { GitVerification, ReadOnlyVerification } from "../src/tasks/types.js";
+import type { GitVerification, ReadOnlyVerification, TaskRecord } from "../src/tasks/types.js";
 import { isProcessAlive } from "../src/util/process.js";
 import {
   cleanupAll,
@@ -22,6 +22,21 @@ import {
 } from "./helpers.js";
 
 afterEach(cleanupAll);
+
+/** Waits until a stored record satisfies a condition (the task may stay unfinished, e.g. waiting for quota). */
+async function waitForRecord(
+  store: TaskStore,
+  id: string,
+  condition: (record: TaskRecord) => boolean,
+  timeoutMs = 20_000,
+): Promise<TaskRecord> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const record = await store.get(id);
+    if (condition(record) || Date.now() > deadline) return record;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
 
 /** The arguments of the first run the fake CLI recorded. */
 function firstRunArgs(recordDir: string): string[] {
@@ -431,7 +446,7 @@ it("asks for a model when revising a task recorded on the retired argon alias", 
 
 describe("outcomes", () => {
   it.each([
-    ["fail", "failed", /quota exhausted/],
+    ["fail", "failed", /internal error/],
     ["timeout", "timed_out", /print timeout/],
     ["waiting", "awaiting_input", undefined],
   ] as const)("maps a %s run to %s", async (scenario, status, error) => {
@@ -442,9 +457,80 @@ describe("outcomes", () => {
     const done = await manager.waitFor(task.id, 20);
     expect(done.status).toBe(status);
     if (error) expect(done.outcome?.error).toMatch(error);
-    if (scenario === "fail") {
-      expect(done.outcome?.errorCode).toBe("QUOTA_EXHAUSTED");
-      expect(done.warnings.join(" ")).toMatch(/quota or rate limit was exhausted/i);
+  });
+
+  it("waits while the task's quota pool is empty and starts by itself once it has quota again", async () => {
+    const quotaFile = path.join(tempDir(), "gemini-weekly");
+    writeFileSync(quotaFile, "0");
+    process.env.FAKE_AGY_QUOTA_FILE = quotaFile;
+    try {
+      const { manager, store } = await harness(testConfig({ RELAY_BRIDGE_QUOTA_RECHECK_MS: "100" }));
+      const task = await manager.delegate(request({ workingDirectory: makeRepo() }));
+      const waiting = await store.get(task.id);
+      expect(waiting.status).toBe("queued");
+      expect(waiting.waiting).toMatchObject({
+        reason: "quota",
+        pool: "Gemini Models",
+        resetsAt: "2026-12-03T08:04:12.000Z",
+      });
+
+      writeFileSync(quotaFile, "1");
+      const done = await manager.waitFor(task.id, 20);
+      expect(done.status).toBe("completed");
+      expect(done.waiting).toBeUndefined();
+    } finally {
+      delete process.env.FAKE_AGY_QUOTA_FILE;
+    }
+  });
+
+  it("continues the same conversation once quota is back when it ran out mid-run, keeping the work", async () => {
+    const quotaFile = path.join(tempDir(), "gemini-weekly");
+    writeFileSync(quotaFile, "1");
+    const record = tempDir();
+    process.env.FAKE_AGY_QUOTA_FILE = quotaFile;
+    process.env.FAKE_AGY_RECORD_DIR = record;
+    try {
+      const { manager, store } = await harness(testConfig({ RELAY_BRIDGE_QUOTA_RECHECK_MS: "100" }));
+      const task = await manager.delegate(
+        request({ workingDirectory: makeRepo(), task: "Work until the quota runs out. [[fake:quota]]" }),
+      );
+      const stopped = await waitForRecord(store, task.id, (r) => r.waiting !== undefined);
+      expect(stopped.status).toBe("queued");
+      expect(stopped.waiting).toMatchObject({ reason: "quota", pool: "Gemini Models" });
+      expect(stopped.resumeConversationId).toBe(stopped.conversationId);
+      expect(stopped.warnings.join(" ")).toMatch(/quota ran out/);
+
+      writeFileSync(quotaFile, "1");
+      const done = await manager.waitFor(task.id, 20);
+      expect(done.status).toBe("completed");
+      expect(done.continuations).toBe(0);
+      expect((done.verification as GitVerification).commits.map((c) => c.subject)).toContain(
+        "feat: work done before the quota ran out",
+      );
+      const runs = readdirSync(record)
+        .sort()
+        .map((f) => (JSON.parse(readFileSync(path.join(record, f), "utf8")) as { args: string[] }).args);
+      const resumed = runs.at(-1) ?? [];
+      expect(resumed[resumed.indexOf("--conversation") + 1]).toBe(stopped.conversationId);
+      expect(resumed[resumed.indexOf("-p") + 1]).toMatch(
+        /^Relay Bridge: your last turn ended because the model quota ran out/,
+      );
+    } finally {
+      delete process.env.FAKE_AGY_QUOTA_FILE;
+      delete process.env.FAKE_AGY_RECORD_DIR;
+    }
+  });
+
+  it("cancels a task while it waits for quota", async () => {
+    const quotaFile = path.join(tempDir(), "gemini-weekly");
+    writeFileSync(quotaFile, "0");
+    process.env.FAKE_AGY_QUOTA_FILE = quotaFile;
+    try {
+      const { manager } = await harness(testConfig({ RELAY_BRIDGE_QUOTA_RECHECK_MS: "100" }));
+      const task = await manager.delegate(request({ workingDirectory: makeRepo() }));
+      expect((await manager.cancel(task.id)).status).toBe("cancelled");
+    } finally {
+      delete process.env.FAKE_AGY_QUOTA_FILE;
     }
   });
 

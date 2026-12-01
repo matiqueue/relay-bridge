@@ -355,8 +355,22 @@ switch (scenario) {
     break;
   }
   case "fail": {
-    emit(result({ status: "ERROR", response: "", error: "model request failed: quota exhausted" }));
-    process.stderr.write("error: model request failed: quota exhausted\n");
+    emit(result({ status: "ERROR", response: "", error: "model request failed: internal error" }));
+    process.stderr.write("error: model request failed: internal error\n");
+    process.exit(1);
+    break;
+  }
+  case "quota": {
+    // Work first, then the pool runs dry mid-turn (CLI 1.5.19's message); with FAKE_AGY_QUOTA_FILE the pool reads 0
+    writeFileSync(path.join(process.cwd(), "relay-fake-before-quota.txt"), "done before the quota ran out\n");
+    git(["add", "relay-fake-before-quota.txt"]);
+    git(["commit", "-q", "-m", "feat: work done before the quota ran out"]);
+    tool("run_command", { CommandLine: "git commit -m 'feat: work done before the quota ran out'" }, "ok");
+    if (quotaFile) writeFileSync(quotaFile, "0");
+    const message =
+      "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h2m3s.";
+    emit(result({ status: "ERROR", response: "", error: message }));
+    process.stderr.write(`error: ${message}\n`);
     process.exit(1);
     break;
   }
