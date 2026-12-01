@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.0](https://github.com/matiqueue/relay-bridge/compare/relay-bridge-v0.2.1...relay-bridge-v0.3.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** the relay-stats command is removed; use relay-bridge stats with the same options. The relay-bridge bin now opens the UI; the MCP server's bin is relay-bridge-server (node dist/index.js is unchanged). Released together with this: delegate_task runs the Orchestrator by default (planner neon, executor hydrogen); pass executor "none" to run one model alone, as before.
+
+### Features
+
+* **cli:** replace relay-stats with the relay-bridge terminal UI ([f2d0564](https://github.com/matiqueue/relay-bridge/commit/f2d0564a772635ae69121c22eb37045fbf5a6420))
+* **policy:** let agents read registries and edit their own PR ([93275c6](https://github.com/matiqueue/relay-bridge/commit/93275c6765551c74658d1ecb49bf6b2db5ba9140))
+* **prompt:** say which command lines can leave the sandbox ([7e0128e](https://github.com/matiqueue/relay-bridge/commit/7e0128e2b7a295927cee80f34dc3e508a78c6d65))
+* **providers:** read quota pools and per-step usage from the CLI ([e74b3d6](https://github.com/matiqueue/relay-bridge/commit/e74b3d6f9bb739e6617cac5a05d94fcdfab9d30b))
+* run tasks through the Orchestrator's planner and executor ([5da85f6](https://github.com/matiqueue/relay-bridge/commit/5da85f68c6adf45940403d47eab61cddf4eb7028))
+* **stats:** count Orchestrator tasks by planner and executor ([371dcca](https://github.com/matiqueue/relay-bridge/commit/371dcca7f2bff0653a5e0e8a81a1ace92306c700))
+* **stats:** show quota share, cached input and own revision usage ([75f63c7](https://github.com/matiqueue/relay-bridge/commit/75f63c7d03f6b1178f31920570e901712b200e5d))
+* **tasks:** record a task's own usage and its quota share ([5622262](https://github.com/matiqueue/relay-bridge/commit/5622262cd81c79296becfe9a53b7f81f2fd8f9bd))
+* **tasks:** wait for quota instead of failing, then resume ([35d0481](https://github.com/matiqueue/relay-bridge/commit/35d0481306d27401753de249052ed6e63e44094d))
+
+
+### Bug Fixes
+
+* **providers:** count only the CLI's permission check as a denial ([ce389fd](https://github.com/matiqueue/relay-bridge/commit/ce389fdd3fbdc5f55efa3eb9befbd9d58bae25bc))
+
 ## [0.2.1](https://github.com/matiqueue/relay-bridge/compare/relay-bridge-v0.2.0...relay-bridge-v0.2.1) (2026-11-25)
 
 
