@@ -4,9 +4,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RelayError } from "../src/errors.js";
 import { AntigravityProvider } from "../src/providers/antigravity/provider.js";
 import { ProviderRegistry } from "../src/providers/registry.js";
+import { weeklyShareUsed } from "../src/tasks/cost.js";
 import { TaskManager } from "../src/tasks/manager.js";
 import { TaskStore } from "../src/tasks/store.js";
-import type { GitVerification, ReadOnlyVerification } from "../src/tasks/types.js";
+import type { GitVerification, ReadOnlyVerification, TaskRecord } from "../src/tasks/types.js";
 import { isProcessAlive } from "../src/util/process.js";
 import {
   cleanupAll,
@@ -21,6 +22,32 @@ import {
 } from "./helpers.js";
 
 afterEach(cleanupAll);
+
+/** Waits until a stored record satisfies a condition (the task may stay unfinished, e.g. waiting for quota). */
+async function waitForRecord(
+  store: TaskStore,
+  id: string,
+  condition: (record: TaskRecord) => boolean,
+  timeoutMs = 20_000,
+): Promise<TaskRecord> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const record = await store.get(id);
+    if (condition(record) || Date.now() > deadline) return record;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/** The arguments of the first run the fake CLI recorded. */
+function firstRunArgs(recordDir: string): string[] {
+  const file = readdirSync(recordDir).sort()[0];
+  return file ? (JSON.parse(readFileSync(path.join(recordDir, file), "utf8")) as { args: string[] }).args : [];
+}
+
+/** The settings file a run was started with. */
+function settingsOf(args: readonly string[]): Record<string, unknown> {
+  return JSON.parse(readFileSync(args[args.indexOf("--settings") + 1] ?? "", "utf8")) as Record<string, unknown>;
+}
 
 async function codeOf(run: () => Promise<unknown>): Promise<string | undefined> {
   try {
@@ -209,12 +236,18 @@ describe("models", () => {
     process.env.FAKE_AGY_ONLY_HYDROGEN = "1";
     try {
       const task = await onlyHydrogen.manager.delegate(
-        request({ workingDirectory: repo, model: "neon", effort: "high" }),
+        request({ workingDirectory: repo, model: "neon", effort: "high", executor: "none" }),
       );
       expect(task.model.alias).toBe("hydrogen");
       expect(task.model.id).toBe("gemini-4-hydrogen-high");
       expect(task.warnings.join(" ")).toMatch(/unavailable.*using "hydrogen"/i);
       expect((await onlyHydrogen.manager.waitFor(task.id, 20)).status).toBe("completed");
+      // Orchestrator roles never fall back: without Neon there is no default planner
+      expect(
+        await codeOf(() =>
+          onlyHydrogen.manager.delegate(request({ workingDirectory: repo, model: "neon", effort: "high" })),
+        ),
+      ).toBe("MODEL_UNAVAILABLE");
     } finally {
       delete process.env.FAKE_AGY_ONLY_HYDROGEN;
     }
@@ -223,7 +256,7 @@ describe("models", () => {
     process.env.FAKE_AGY_NO_CARBON = "1";
     try {
       const task = await noCarbon.manager.delegate(
-        request({ workingDirectory: repo, model: "carbon", effort: "high" }),
+        request({ workingDirectory: repo, model: "carbon", effort: "high", executor: "none" }),
       );
       expect(task.model.alias).toBe("neon");
       expect(task.model.id).toBe("gemini-4-neon-high");
@@ -231,6 +264,103 @@ describe("models", () => {
       expect((await noCarbon.manager.waitFor(task.id, 20)).status).toBe("completed");
     } finally {
       delete process.env.FAKE_AGY_NO_CARBON;
+    }
+  });
+
+  it("runs the Orchestrator by default: Neon plans, Hydrogen executes", async () => {
+    const record = tempDir();
+    process.env.FAKE_AGY_RECORD_DIR = record;
+    try {
+      const { manager } = await harness();
+      const task = await manager.delegate(request({ workingDirectory: makeRepo() }));
+      expect(task.model).toMatchObject({ alias: "neon", id: "gemini-4-neon-medium" });
+      expect(task.orchestrator).toEqual({
+        id: "gemini-pro-orchestrator-neon",
+        label: "Orchestrator (Neon)",
+        executor: {
+          alias: "hydrogen",
+          id: "gemini-4-hydrogen-high",
+          label: "Gemini 4 Hydrogen (High)",
+          effort: "high",
+        },
+      });
+      expect((await manager.waitFor(task.id, 20)).status).toBe("completed");
+      const args = firstRunArgs(record);
+      expect(args[args.indexOf("--model") + 1]).toBe("gemini-pro-orchestrator-neon");
+      expect(settingsOf(args)).toMatchObject({
+        orchestrator: { planner: "Gemini 4 Neon (Medium)", executor: "Gemini 4 Hydrogen (High)" },
+      });
+    } finally {
+      delete process.env.FAKE_AGY_RECORD_DIR;
+    }
+  });
+
+  it("starts the planner's own variant, or Neon's for a planner without one (Opus)", async () => {
+    const { manager } = await harness();
+    const repo = makeRepo();
+    const carbon = await manager.delegate(
+      request({ workingDirectory: repo, model: "carbon", effort: "high", executor: "neon", executorEffort: "medium" }),
+    );
+    expect(carbon.orchestrator).toMatchObject({
+      id: "gemini-pro-orchestrator",
+      executor: { alias: "neon", label: "Gemini 4 Neon (Medium)" },
+    });
+    expect(carbon.model.label).toBe("Gemini 4 Carbon (High)");
+    const opus = await manager.delegate(
+      request({
+        workingDirectory: makeRepo(),
+        model: "opus",
+        effort: "high",
+        executor: "sonnet",
+        executorEffort: "medium",
+      }),
+    );
+    expect(opus.model).toMatchObject({ alias: "opus", label: "Claude Opus 5.5 (High)" });
+    expect(opus.orchestrator).toMatchObject({
+      id: "gemini-pro-orchestrator-neon",
+      executor: { alias: "sonnet", label: "Claude Sonnet 5.5 (Medium)" },
+    });
+    await manager.waitFor(carbon.id, 20);
+    await manager.waitFor(opus.id, 20);
+  });
+
+  it("refuses roles a model cannot play and roles the account lacks", async () => {
+    const repo = makeRepo();
+    const { manager } = await harness();
+    expect(
+      await codeOf(() => manager.delegate(request({ workingDirectory: repo, model: "opus", executor: "none" }))),
+    ).toBe("INVALID_INPUT");
+    expect(
+      await codeOf(() => manager.delegate(request({ workingDirectory: repo, model: "hydrogen", executor: "neon" }))),
+    ).toBe("INVALID_INPUT");
+    expect(
+      await codeOf(() =>
+        manager.delegate(request({ workingDirectory: repo, executor: "sonnet", executorEffort: "xhigh" })),
+      ),
+    ).toBe("EFFORT_UNSUPPORTED");
+    const hydrogenAlone = await manager.delegate(request({ workingDirectory: repo, model: "hydrogen" }));
+    expect(hydrogenAlone.orchestrator).toBeUndefined();
+    await manager.waitFor(hydrogenAlone.id, 20);
+
+    const noOrchestrator = await harness(testConfig());
+    process.env.FAKE_AGY_NO_ORCHESTRATOR = "1";
+    try {
+      expect(await codeOf(() => noOrchestrator.manager.delegate(request({ workingDirectory: repo })))).toBe(
+        "MODEL_UNAVAILABLE",
+      );
+    } finally {
+      delete process.env.FAKE_AGY_NO_ORCHESTRATOR;
+    }
+    const noClaude = await harness(testConfig());
+    process.env.FAKE_AGY_NO_CLAUDE = "1";
+    try {
+      expect(
+        await codeOf(() =>
+          noClaude.manager.delegate(request({ workingDirectory: repo, model: "opus", effort: "high" })),
+        ),
+      ).toBe("MODEL_UNAVAILABLE");
+    } finally {
+      delete process.env.FAKE_AGY_NO_CLAUDE;
     }
   });
 
@@ -249,8 +379,11 @@ describe("models", () => {
     process.env.FAKE_AGY_RECORD_DIR = record;
     try {
       const { manager } = await harness();
-      const task = await manager.delegate(request({ workingDirectory: makeRepo(), model: "carbon", effort: "high" }));
+      const task = await manager.delegate(
+        request({ workingDirectory: makeRepo(), model: "carbon", effort: "high", executor: "none" }),
+      );
       await manager.waitFor(task.id, 20);
+      expect(task.orchestrator).toBeUndefined();
       const runs = readdirSync(record).map(
         (f) => JSON.parse(readFileSync(path.join(record, f), "utf8")) as { args: string[]; env: { claude: string[] } },
       );
@@ -268,6 +401,7 @@ describe("models", () => {
       );
       expect(args[args.indexOf("--print-timeout") + 1]).toBe("60m");
       expect(runs[0]?.env.claude).toEqual([]);
+      expect(settingsOf(args)).not.toHaveProperty("orchestrator");
     } finally {
       delete process.env.FAKE_AGY_RECORD_DIR;
     }
@@ -312,7 +446,7 @@ it("asks for a model when revising a task recorded on the retired argon alias", 
 
 describe("outcomes", () => {
   it.each([
-    ["fail", "failed", /quota exhausted/],
+    ["fail", "failed", /internal error/],
     ["timeout", "timed_out", /print timeout/],
     ["waiting", "awaiting_input", undefined],
   ] as const)("maps a %s run to %s", async (scenario, status, error) => {
@@ -323,9 +457,80 @@ describe("outcomes", () => {
     const done = await manager.waitFor(task.id, 20);
     expect(done.status).toBe(status);
     if (error) expect(done.outcome?.error).toMatch(error);
-    if (scenario === "fail") {
-      expect(done.outcome?.errorCode).toBe("QUOTA_EXHAUSTED");
-      expect(done.warnings.join(" ")).toMatch(/quota or rate limit was exhausted/i);
+  });
+
+  it("waits while the task's quota pool is empty and starts by itself once it has quota again", async () => {
+    const quotaFile = path.join(tempDir(), "gemini-weekly");
+    writeFileSync(quotaFile, "0");
+    process.env.FAKE_AGY_QUOTA_FILE = quotaFile;
+    try {
+      const { manager, store } = await harness(testConfig({ RELAY_BRIDGE_QUOTA_RECHECK_MS: "100" }));
+      const task = await manager.delegate(request({ workingDirectory: makeRepo() }));
+      const waiting = await store.get(task.id);
+      expect(waiting.status).toBe("queued");
+      expect(waiting.waiting).toMatchObject({
+        reason: "quota",
+        pool: "Gemini Models",
+        resetsAt: "2026-12-03T08:04:12.000Z",
+      });
+
+      writeFileSync(quotaFile, "1");
+      const done = await manager.waitFor(task.id, 20);
+      expect(done.status).toBe("completed");
+      expect(done.waiting).toBeUndefined();
+    } finally {
+      delete process.env.FAKE_AGY_QUOTA_FILE;
+    }
+  });
+
+  it("continues the same conversation once quota is back when it ran out mid-run, keeping the work", async () => {
+    const quotaFile = path.join(tempDir(), "gemini-weekly");
+    writeFileSync(quotaFile, "1");
+    const record = tempDir();
+    process.env.FAKE_AGY_QUOTA_FILE = quotaFile;
+    process.env.FAKE_AGY_RECORD_DIR = record;
+    try {
+      const { manager, store } = await harness(testConfig({ RELAY_BRIDGE_QUOTA_RECHECK_MS: "100" }));
+      const task = await manager.delegate(
+        request({ workingDirectory: makeRepo(), task: "Work until the quota runs out. [[fake:quota]]" }),
+      );
+      const stopped = await waitForRecord(store, task.id, (r) => r.waiting !== undefined);
+      expect(stopped.status).toBe("queued");
+      expect(stopped.waiting).toMatchObject({ reason: "quota", pool: "Gemini Models" });
+      expect(stopped.resumeConversationId).toBe(stopped.conversationId);
+      expect(stopped.warnings.join(" ")).toMatch(/quota ran out/);
+
+      writeFileSync(quotaFile, "1");
+      const done = await manager.waitFor(task.id, 20);
+      expect(done.status).toBe("completed");
+      expect(done.continuations).toBe(0);
+      expect((done.verification as GitVerification).commits.map((c) => c.subject)).toContain(
+        "feat: work done before the quota ran out",
+      );
+      const runs = readdirSync(record)
+        .sort()
+        .map((f) => (JSON.parse(readFileSync(path.join(record, f), "utf8")) as { args: string[] }).args);
+      const resumed = runs.at(-1) ?? [];
+      expect(resumed[resumed.indexOf("--conversation") + 1]).toBe(stopped.conversationId);
+      expect(resumed[resumed.indexOf("-p") + 1]).toMatch(
+        /^Relay Bridge: your last turn ended because the model quota ran out/,
+      );
+    } finally {
+      delete process.env.FAKE_AGY_QUOTA_FILE;
+      delete process.env.FAKE_AGY_RECORD_DIR;
+    }
+  });
+
+  it("cancels a task while it waits for quota", async () => {
+    const quotaFile = path.join(tempDir(), "gemini-weekly");
+    writeFileSync(quotaFile, "0");
+    process.env.FAKE_AGY_QUOTA_FILE = quotaFile;
+    try {
+      const { manager } = await harness(testConfig({ RELAY_BRIDGE_QUOTA_RECHECK_MS: "100" }));
+      const task = await manager.delegate(request({ workingDirectory: makeRepo() }));
+      expect((await manager.cancel(task.id)).status).toBe("cancelled");
+    } finally {
+      delete process.env.FAKE_AGY_QUOTA_FILE;
     }
   });
 
@@ -534,6 +739,41 @@ describe("restarts and several instances", () => {
 });
 
 describe("revisions and clean-up", () => {
+  it("records the task's own usage and its pool's quota before and after its runs", async () => {
+    const quotaFile = path.join(tempDir(), "gemini-weekly");
+    writeFileSync(quotaFile, "0.5");
+    process.env.FAKE_AGY_QUOTA_FILE = quotaFile;
+    try {
+      const { manager } = await harness(testConfig());
+      const first = await manager.waitFor((await manager.delegate(request({ workingDirectory: makeRepo() }))).id, 20);
+      expect(first.status).toBe("completed");
+      expect(first.outcome?.usage).toMatchObject({ inputTokens: 1200, cacheReadTokens: 3000 });
+      expect(first.outcome?.conversationUsage).toBeUndefined();
+      expect(first.quota).toMatchObject({ pool: "Gemini Models", overlappingTasks: 0 });
+      expect(weeklyShareUsed(first.quota)).toEqual({ share: expect.closeTo(0.02, 6), alone: true });
+
+      // The resumed conversation's result reports its running total; the task keeps what its own run used
+      const revision = await manager.revise({
+        taskId: first.id,
+        instructions: "Add one more change on top. [[fake:commit]]",
+        model: undefined,
+        effort: undefined,
+        continueConversation: true,
+        push: undefined,
+        openPullRequest: undefined,
+        timeoutMinutes: undefined,
+      });
+      const done = await manager.waitFor(revision.id, 20);
+      expect(done.outcome?.usage?.inputTokens).toBe(1200);
+      expect(done.outcome?.conversationUsage?.inputTokens).toBe(101_200);
+      // Measured from the revision's own start: one run's 0.02, not the parent's as well
+      expect(done.quota?.since).not.toBe(first.quota?.since);
+      expect(weeklyShareUsed(done.quota)?.share).toBeCloseTo(0.02, 6);
+    } finally {
+      delete process.env.FAKE_AGY_QUOTA_FILE;
+    }
+  });
+
   it("continues on the same branch and worktree, resuming the conversation", async () => {
     const record = tempDir();
     const { manager } = await harness();
@@ -574,7 +814,11 @@ describe("revisions and clean-up", () => {
       const args = (JSON.parse(readFileSync(path.join(record, readdirSync(record)[0]!), "utf8")) as { args: string[] })
         .args;
       expect(args[args.indexOf("--conversation") + 1]).toBe(first.conversationId);
-      expect(args[args.indexOf("--model") + 1]).toBe("gemini-4-neon-high");
+      // The revision keeps the parent's pair; only the planner's effort changed
+      expect(args[args.indexOf("--model") + 1]).toBe("gemini-pro-orchestrator-neon");
+      expect(settingsOf(args)).toMatchObject({
+        orchestrator: { planner: "Gemini 4 Neon (High)", executor: "Gemini 4 Hydrogen (High)" },
+      });
     } finally {
       delete process.env.FAKE_AGY_RECORD_DIR;
     }

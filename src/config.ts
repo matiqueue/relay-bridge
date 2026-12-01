@@ -28,6 +28,8 @@ export interface RelayConfig {
   readonly modelCacheTtlMs: number;
   /** How often a running task's event log is read and its record saved. */
   readonly pollIntervalMs: number;
+  /** How often a task waiting for quota checks the pool again (and how long a quota reading is reused). */
+  readonly quotaRecheckMs: number;
   /** Grace period between asking the agent to stop (SIGINT) and terminating it (SIGTERM, then SIGKILL). */
   readonly killGraceMs: number;
 }
@@ -77,6 +79,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): RelayConfig {
     extraAllowRules: parseRules(env.RELAY_BRIDGE_EXTRA_ALLOW),
     modelCacheTtlMs: intFromEnv(env.RELAY_BRIDGE_MODEL_CACHE_SECONDS, 600, 0, 86_400) * 1000,
     pollIntervalMs: intFromEnv(env.RELAY_BRIDGE_POLL_MS, 1000, 50, 60_000),
+    quotaRecheckMs: intFromEnv(env.RELAY_BRIDGE_QUOTA_RECHECK_MS, 60_000, 50, 3_600_000),
     killGraceMs: intFromEnv(env.RELAY_BRIDGE_KILL_GRACE_MS, 15_000, 100, 120_000),
   };
 }

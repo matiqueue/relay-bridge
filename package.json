@@ -1,13 +1,13 @@
 {
   "name": "relay-bridge",
   "version": "0.2.1",
-  "description": "A local MCP server that lets Claude Code delegate real repository work to other AI coding agents, starting with Gemini through the Google Antigravity CLI.",
+  "description": "A local MCP server that lets Claude Code delegate real repository work to the Google Antigravity CLI's agents (by default the Orchestrator's planner and executor), with a terminal UI that shows them at work, live.",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
   "bin": {
-    "relay-bridge": "dist/index.js",
-    "relay-stats": "dist/cli/stats.js"
+    "relay-bridge": "dist/cli/relay-bridge.js",
+    "relay-bridge-server": "dist/index.js"
   },
   "main": "dist/index.js",
   "files": [
@@ -15,7 +15,7 @@
     "skills"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/bin.mjs",
     "start": "node dist/index.js",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -26,7 +26,8 @@
     "format:check": "prettier --check .",
     "check": "npm run format:check && npm run typecheck && npm run lint && npm run test && npm run build",
     "doctor": "node dist/cli/doctor.js",
-    "stats": "node dist/cli/stats.js",
+    "stats": "node dist/cli/relay-bridge.js stats",
+    "ui": "node dist/cli/relay-bridge.js",
     "skill:install": "node scripts/skill.mjs install",
     "skill:uninstall": "node scripts/skill.mjs uninstall",
     "labels": "node scripts/labels.mjs",
@@ -57,5 +58,16 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
-  }
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "antigravity",
+    "gemini",
+    "orchestrator",
+    "agents",
+    "delegation",
+    "terminal-ui"
+  ]
 }

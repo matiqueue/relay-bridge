@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { weeklyShareUsed } from "./cost.js";
 import type { TaskStore } from "./store.js";
 import { isFinished, type TaskRecord } from "./types.js";
 
@@ -12,6 +13,24 @@ function elapsedSeconds(record: TaskRecord): number | undefined {
   return Math.max(0, Math.round((end - Date.parse(record.startedAt)) / 1000));
 }
 
+/** The Orchestrator's roles: `model` is its planner then. Undefined when one model ran alone. */
+function orchestratorView(record: TaskRecord) {
+  const o = record.orchestrator;
+  if (!o) return undefined;
+  return {
+    variant: o.label,
+    planner: record.model.label,
+    executor: { alias: o.executor.alias, label: o.executor.label, effort: o.executor.effort },
+  };
+}
+
+/** Why a queued task has not started: today only an exhausted quota pool. */
+function waitingView(record: TaskRecord) {
+  const w = record.waiting;
+  if (!w || record.status !== "queued") return undefined;
+  return { reason: w.reason, pool: w.pool, resets_at: w.resetsAt, since: w.since };
+}
+
 export function summaryView(record: TaskRecord) {
   return {
     task_id: record.id,
@@ -19,6 +38,8 @@ export function summaryView(record: TaskRecord) {
     title: record.title,
     model: record.model.alias,
     effort: record.effort,
+    executor: record.orchestrator?.executor.alias,
+    waiting_for: waitingView(record),
     execution_mode: record.mode,
     working_directory: record.workingDirectory,
     branch: record.git?.branch,
@@ -38,6 +59,8 @@ export function statusView(record: TaskRecord) {
     provider: record.provider,
     model: { alias: record.model.alias, id: record.model.id, label: record.model.label },
     effort: record.effort,
+    orchestrator: orchestratorView(record),
+    waiting_for: waitingView(record),
     execution_mode: record.mode,
     isolation: record.isolation,
     working_directory: record.workingDirectory,
@@ -74,6 +97,9 @@ export function statusView(record: TaskRecord) {
 function nextStep(record: TaskRecord): string {
   switch (record.status) {
     case "queued":
+      if (record.waiting) {
+        return `Waiting for the ${record.waiting.pool ?? "model"} quota${record.waiting.resetsAt ? ` (expected back ${record.waiting.resetsAt})` : ""}: the task starts or continues its conversation by itself once the pool has quota again. Do other work meanwhile; cancel_agent_task drops it.`;
+      }
       return "Waiting for a free slot (RELAY_BRIDGE_MAX_CONCURRENCY). check_agent_status with wait_seconds to wait.";
     case "running":
       return "Still working. Do other work and check back, or call check_agent_status with wait_seconds (up to 300) to wait.";
@@ -111,6 +137,7 @@ export async function resultView(record: TaskRecord, store: TaskStore, options: 
     title: record.title,
     model: { alias: record.model.alias, label: record.model.label },
     effort: record.effort,
+    orchestrator: orchestratorView(record),
     execution_mode: record.mode,
     working_directory: record.workingDirectory,
     workspace: record.workspace,
@@ -154,7 +181,9 @@ export async function resultView(record: TaskRecord, store: TaskStore, options: 
           exit_code: record.outcome.exitCode,
           error_code: record.outcome.errorCode,
           error: record.outcome.error,
+          // What this task's own runs used; a resumed conversation's running total is not counted again
           usage: record.outcome.usage,
+          quota_used: quotaUsedView(record),
           // The free-text answer only when there is no structured report
           response: record.report ? undefined : record.outcome.response,
         }
@@ -164,6 +193,18 @@ export async function resultView(record: TaskRecord, store: TaskStore, options: 
     log_tail: options.logTail > 0 ? await logTail(store, record.id, options.logTail) : undefined,
   };
   return view;
+}
+
+/** The share of the pool's weekly limit the task used, when the provider reported its quota around the runs. */
+function quotaUsedView(record: TaskRecord) {
+  const used = weeklyShareUsed(record.quota);
+  if (!record.quota || !used) return undefined;
+  return {
+    pool: record.quota.pool,
+    weekly_limit_pct: Math.round(used.share * 1000) / 10,
+    // Other tasks of the pool ran at the same time: their usage is in the share too
+    shared_with_tasks: used.alone ? 0 : (record.quota.overlappingTasks ?? undefined),
+  };
 }
 
 async function logTail(store: TaskStore, id: string, lines: number): Promise<string[]> {

@@ -19,26 +19,39 @@ import { compactEventLine } from "../providers/antigravity/events.js";
 import { buildPolicy } from "../providers/antigravity/policy.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import {
-  isModelAlias,
-  MODEL_ALIASES,
+  isTaskModelAlias,
   RETIRED_MODEL_ALIASES,
+  TASK_MODEL_ALIASES,
   type AgentProvider,
   type Effort,
   type ExecutionMode,
-  type ModelAlias,
   type ProviderEvent,
+  type TaskModelAlias,
 } from "../providers/types.js";
 import { buildBrief, type BriefInput } from "../prompt/brief.js";
 import { parseReport, REPORT_JSON_SCHEMA } from "../prompt/report.js";
 import { slugify, validateBranchName, validateDirectory } from "../security/paths.js";
 import { redact, redactDeep, truncate } from "../security/redact.js";
 import { isProcessAlive, processCommandLine, signalProcessGroup } from "../util/process.js";
+import { chooseModels, parentExecutor, runOf, taskOrchestrator, type ExecutorRequest } from "./choice.js";
+import { addUsage, poolOf, sameUsage } from "./cost.js";
+import {
+  countsAsContinuation,
+  MAX_CONTINUATIONS,
+  missingReport,
+  resetFromMessage,
+  resumePrompt,
+  resumeWarning,
+  type ResumeReason,
+} from "./resume.js";
+import { quotaHold, QuotaReadings } from "./waiting.js";
 import { newTaskId, type TaskStore } from "./store.js";
 import {
   emptyProgress,
   isFinished,
   type TaskGit,
   type TaskOutcome,
+  type TaskQuota,
   type TaskRecord,
   type TaskStatus,
 } from "./types.js";
@@ -46,8 +59,12 @@ import { snapshot, verifyGit, verifyReadOnly } from "./verify.js";
 
 export interface DelegateRequest {
   readonly provider: string;
-  readonly model: ModelAlias;
+  /** The single model, or the Orchestrator's planner. */
+  readonly model: TaskModelAlias;
   readonly effort: Effort;
+  /** The Orchestrator's executor; `"none"` runs `model` alone; undefined takes the default for `model`. */
+  readonly executor?: ExecutorRequest;
+  readonly executorEffort?: Effort | undefined;
   readonly task: string;
   readonly title: string | undefined;
   readonly workingDirectory: string;
@@ -66,8 +83,10 @@ export interface DelegateRequest {
 export interface RevisionRequest {
   readonly taskId: string;
   readonly instructions: string;
-  readonly model: ModelAlias | undefined;
+  readonly model: TaskModelAlias | undefined;
   readonly effort: Effort | undefined;
+  readonly executor?: ExecutorRequest;
+  readonly executorEffort?: Effort | undefined;
   readonly continueConversation: boolean;
   readonly push: boolean | undefined;
   readonly openPullRequest: boolean | undefined;
@@ -94,25 +113,6 @@ interface Supervised {
 
 const MAX_TASK_LENGTH = 100_000;
 const RESUME_FAILURE = /conversation|-32002|not found|unknown id/i;
-/** What the CLI prints when headless mode had to deny an approval and ended the turn (agy 1.5.15). */
-const AUTO_DENIED = /auto-denied|cannot prompt|no output produced/i;
-const MAX_CONTINUATIONS = 2;
-
-/**
- * Why a run that "succeeded" has no report: its turn ended at a command headless mode had to deny ("denied"), or the
- * agent stopped short of the final answer, e.g. after waiting for a background task ("unfinished").
- */
-export function missingReport(
-  record: Pick<TaskRecord, "progress" | "denialsSeen">,
-  result: Extract<ProviderEvent, { kind: "result" }> | undefined,
-  hasReport: boolean,
-  stderr: string,
-): "denied" | "unfinished" | undefined {
-  if (!result || result.status !== "SUCCESS" || hasReport) return undefined;
-  const newDenials = record.progress.permissionDenials.length > (record.denialsSeen ?? 0);
-  return AUTO_DENIED.test(stderr) || newDenials ? "denied" : "unfinished";
-}
-
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -121,14 +121,14 @@ function nowIso(): string {
  * The alias a revision keeps when it names none. A task recorded on an alias that has since been retired (argon) is
  * not moved to another model silently: the orchestrator has to choose one.
  */
-function revisionAlias(parent: TaskRecord): ModelAlias {
+function revisionAlias(parent: TaskRecord): TaskModelAlias {
   const alias: string = parent.model.alias;
-  if (isModelAlias(alias)) return alias;
+  if (isTaskModelAlias(alias)) return alias;
   const successor = RETIRED_MODEL_ALIASES[alias];
   throw new RelayError(
     "MODEL_UNAVAILABLE",
-    `Task ${parent.id} ran on "${alias}", which Relay Bridge no longer uses. Pass model for the revision (${MODEL_ALIASES.join(", ")})${successor ? `; "${successor}" took over its role` : ""}. Relay Bridge does not choose another model for you.`,
-    { alias, available: [...MODEL_ALIASES], successor },
+    `Task ${parent.id} ran on "${alias}", which Relay Bridge no longer uses. Pass model for the revision (${TASK_MODEL_ALIASES.join(", ")})${successor ? `; "${successor}" took over its role` : ""}. Relay Bridge does not choose another model for you.`,
+    { alias, available: [...TASK_MODEL_ALIASES], successor },
   );
 }
 
@@ -154,6 +154,7 @@ function titleOf(task: string, title: string | undefined): string {
  */
 export class TaskManager {
   private readonly supervised = new Map<string, Supervised>();
+  private readonly quotaReadings = new QuotaReadings();
   private timer: NodeJS.Timeout | undefined;
   private ticking = false;
   private lastScan = 0;
@@ -204,7 +205,10 @@ export class TaskManager {
     const referenceDirectories = request.referenceDirectories.map((dir) =>
       validateDirectory(dir, "reference_directory", this.config),
     );
-    const model = await provider.resolveModel(request.model, request.effort);
+    const run = await provider.resolveRun(
+      chooseModels(request.model, request.effort, request.executor, request.executorEffort),
+    );
+    const model = run.model;
     const repo = await repoInfo(workingDirectory);
 
     const id = newTaskId();
@@ -314,6 +318,7 @@ export class TaskManager {
       provider: provider.id,
       model: { alias: model.alias, id: model.modelId, label: model.label },
       effort: model.effort,
+      orchestrator: taskOrchestrator(run),
       title: titleOf(request.task, request.title),
       task: request.task,
       mode: request.mode,
@@ -375,7 +380,16 @@ export class TaskManager {
     if (request.instructions.trim().length < 10)
       throw new RelayError("INVALID_INPUT", "Describe the requested changes.");
     const provider = this.providers.get(parent.provider);
-    const model = await provider.resolveModel(request.model ?? revisionAlias(parent), request.effort ?? parent.effort);
+    const run = await provider.resolveRun(
+      chooseModels(
+        request.model ?? revisionAlias(parent),
+        request.effort ?? parent.effort,
+        // A new model takes its own default executor unless one is named; otherwise the parent's pair stays
+        request.executor ?? (request.model ? undefined : parentExecutor(parent)),
+        request.executorEffort ?? parent.orchestrator?.executor.effort,
+      ),
+    );
+    const model = run.model;
     const id = newTaskId();
     const paths = this.store.paths(id);
 
@@ -421,6 +435,7 @@ export class TaskManager {
       id,
       model: { alias: model.alias, id: model.modelId, label: model.label },
       effort: model.effort,
+      orchestrator: taskOrchestrator(run),
       workspace,
       git,
       timeoutMinutes: this.timeout(request.timeoutMinutes ?? parent.timeoutMinutes),
@@ -452,6 +467,9 @@ export class TaskManager {
         : [],
       continuations: 0,
       nextPrompt: undefined,
+      // The revision's own runs are measured from its own start, never from the parent's
+      quota: undefined,
+      waiting: undefined,
     };
     await this.store.create(record);
     await this.writeRunFiles(record, this.briefFor(record, parent));
@@ -527,9 +545,26 @@ export class TaskManager {
       if (running >= this.config.maxConcurrentTasks) break;
       if ((await this.store.lockHolder(task.id)) !== process.pid) continue;
       if (this.supervised.has(task.id)) continue;
+      if (await this.holdForQuota(task)) continue;
       running++;
       await this.run(task.id);
     }
+  }
+
+  /** Keeps a task queued while its quota pool is exhausted; records why, and clears it when the task may start. */
+  private async holdForQuota(task: TaskRecord): Promise<boolean> {
+    const provider = this.providers.get(task.provider);
+    const now = Date.now();
+    const stillTold = task.waiting && now < Date.parse(task.waiting.checkAfter);
+    const reading = stillTold ? undefined : await this.quotaReadings.read(provider, this.config.quotaRecheckMs);
+    const hold = quotaHold(task, reading, now, this.config.quotaRecheckMs);
+    if (hold !== task.waiting) {
+      await this.store.update(task.id, (r) => {
+        r.waiting = hold;
+      });
+      if (hold && !task.waiting) this.log.info(`task ${task.id} waits for the ${hold.pool ?? "model"} quota`);
+    }
+    return hold !== undefined;
   }
 
   private async run(id: string): Promise<void> {
@@ -549,17 +584,14 @@ export class TaskManager {
       extraAllowRules: record.mode === "modify" ? this.config.extraAllowRules : [],
     });
     try {
+      // The pool's quota before the first run (continuations and restarts keep it); never delays a failure
+      const quotaAtStart = record.quota ? undefined : poolOf(await this.quotaReadings.read(provider, 0), record);
       const handle = await provider.start({
         taskId: id,
         workspace: record.workspace,
         brief: record.nextPrompt ?? (await readFile(paths.brief, "utf8")).trimEnd(),
         reportSchemaPath: paths.schema,
-        model: {
-          alias: record.model.alias,
-          modelId: record.model.id,
-          label: record.model.label,
-          effort: record.effort,
-        },
+        run: runOf(record),
         mode: record.mode,
         policy,
         timeoutMinutes: record.timeoutMinutes,
@@ -573,6 +605,15 @@ export class TaskManager {
         r.startedAt = startedAt;
         r.ownerPid = process.pid;
         r.process = { pid: handle.pid, startedAt, displayCommand: handle.displayCommand };
+        if (quotaAtStart && !r.quota) {
+          r.quota = {
+            pool: quotaAtStart.name,
+            since: startedAt,
+            atStart: quotaAtStart.windows,
+            atFinish: undefined,
+            overlappingTasks: undefined,
+          };
+        }
       });
       const entry = this.supervise(id, handle.pid, provider, startedAt, record.timeoutMinutes);
       void handle.exited.then((exit) => {
@@ -718,6 +759,7 @@ export class TaskManager {
             { name: event.toolName, summary: event.toolSummary, error: event.toolError },
           ].slice(-8);
         }
+        if (event.usage) progress.usage = addUsage(progress.usage, event.usage);
         if (event.permissionDenied && !progress.permissionDenials.includes(event.permissionDenied)) {
           progress.permissionDenials = [...progress.permissionDenials, event.permissionDenied].slice(-20);
         }
@@ -742,7 +784,7 @@ export class TaskManager {
     if (entry.watchdog) clearTimeout(entry.watchdog);
     const paths = this.store.paths(entry.id);
     let restart: TaskRecord | undefined;
-    let continueRun: { record: TaskRecord; reason: "denied" | "unfinished" } | undefined;
+    let continueRun: { record: TaskRecord; reason: ResumeReason; detail: string } | undefined;
     try {
       await this.readEvents(entry);
       const result = entry.result ?? (await this.lastResult(paths.events, entry.provider));
@@ -761,10 +803,17 @@ export class TaskManager {
         return;
       }
 
+      // The quota ran out: the task waits for its pool and then carries on, instead of failing
+      const failure = `${result?.error ?? ""} ${stderr}`;
+      if (result?.status !== "SUCCESS" && isQuotaError(failure) && !before.cancelRequested) {
+        continueRun = { record: before, reason: "quota", detail: failure };
+        return;
+      }
+
       const parsed = result ? parseReport(result.structuredOutput, result.response) : undefined;
       const gap = missingReport(before, result, parsed !== undefined, stderr);
       if (gap && before.conversationId && (before.continuations ?? 0) < MAX_CONTINUATIONS && !before.cancelRequested) {
-        continueRun = { record: before, reason: gap };
+        continueRun = { record: before, reason: gap, detail: "" };
         return;
       }
 
@@ -779,18 +828,19 @@ export class TaskManager {
         result?.error ||
         lastLines(stderr, 6) ||
         `The agent exited with code ${String(entry.exit?.exitCode ?? "unknown")}.`;
-      const quotaExhausted = status === "failed" && isQuotaError(`${result?.error ?? ""} ${stderr}`);
+      const ownUsage = before.progress.usage ?? result?.usage;
       const outcome: TaskOutcome = {
         cliStatus: result?.status,
         finishedReason: result?.finishedReason,
         exitCode: entry.exit?.exitCode,
         signal: entry.exit?.signal,
-        errorCode: quotaExhausted ? "QUOTA_EXHAUSTED" : undefined,
         error: status === "completed" ? undefined : truncate(redact(rawError), 2000),
         response: result?.response ? truncate(redact(result.response), 20_000) : undefined,
-        usage: result?.usage,
+        usage: ownUsage,
+        conversationUsage: result?.usage && ownUsage && !sameUsage(result.usage, ownUsage) ? result.usage : undefined,
         durationSeconds: result?.durationSeconds,
       };
+      const quota = await this.quotaAtFinish(before, entry.provider);
       const report = parsed ? redactDeep(parsed) : undefined;
       // Verify and compact before the status changes, so whoever sees the task finished sees all of it
       const provisional: TaskRecord = { ...before, status, outcome, report };
@@ -803,12 +853,8 @@ export class TaskManager {
         r.outcome = outcome;
         r.report = report;
         r.verification = verification;
+        if (quota) r.quota = quota;
         if (result?.conversationId) r.conversationId = result.conversationId;
-        if (quotaExhausted) {
-          r.warnings.push(
-            "Antigravity quota or rate limit was exhausted during this run. Wait for quota to reset, lower concurrency or effort, or retry on a lighter available model (e.g. hydrogen) via request_task_revision.",
-          );
-        }
         if (status === "completed" && !report) {
           r.warnings.push("The agent finished without a structured report; its response text is in the outcome.");
         }
@@ -831,43 +877,73 @@ export class TaskManager {
       if (restart)
         await this.restartWithoutResume(entry, restart).catch((error: unknown) => this.log.error(String(error)));
       if (continueRun)
-        await this.continueRun(continueRun.record, continueRun.reason).catch((error: unknown) =>
+        await this.continueRun(continueRun.record, continueRun.reason, continueRun.detail).catch((error: unknown) =>
           this.log.error(String(error)),
         );
       await this.schedule();
     }
   }
 
+  /**
+   * The task's pool after its last run, and how many other tasks of that pool ran at some point since its first run
+   * started: their usage is in the difference too.
+   */
+  private async quotaAtFinish(record: TaskRecord, provider: AgentProvider): Promise<TaskQuota | undefined> {
+    if (!record.quota) return undefined;
+    const snapshot = await this.quotaReadings.read(provider, 0);
+    const pool = poolOf(snapshot, record);
+    const since = Date.parse(record.quota.since);
+    const now = Date.now();
+    const others = (await this.store.list()).filter((task) => {
+      if (task.id === record.id || !task.startedAt || !pool || poolOf(snapshot, task)?.name !== pool.name) return false;
+      const start = Date.parse(task.startedAt);
+      const end = task.finishedAt ? Date.parse(task.finishedAt) : now;
+      return start < now && end > since;
+    });
+    return {
+      ...record.quota,
+      atFinish: pool?.windows,
+      overlappingTasks: pool ? others.length : undefined,
+    };
+  }
+
   /** Resumes the run's own conversation with a short prompt, instead of finishing a task that has no report. */
-  private async continueRun(record: TaskRecord, reason: "denied" | "unfinished"): Promise<void> {
+  private async continueRun(record: TaskRecord, reason: ResumeReason, detail: string): Promise<void> {
     const paths = this.store.paths(record.id);
-    const number = (record.continuations ?? 0) + 1;
-    // The next run's stderr starts empty, so an old "auto-denied" line is not taken for a new one
-    await rename(paths.stderr, `${paths.stderr.replace(/\.log$/, "")}.${number}.log`).catch(() => undefined);
+    const counts = countsAsContinuation(reason);
+    const number = (record.continuations ?? 0) + (counts ? 1 : 0);
+    // The next run's stderr starts empty, so an old "auto-denied" or quota line is not taken for a new one
+    const suffix = counts ? String(number) : `quota-${Date.now()}`;
+    await rename(paths.stderr, `${paths.stderr.replace(/\.log$/, "")}.${suffix}.log`).catch(() => undefined);
     const denials = record.progress.permissionDenials.slice(-3);
-    const prompt =
-      reason === "denied"
-        ? [
-            "Relay Bridge: your last turn ended because a command needed an approval that cannot be given in this run, so it was denied" +
-              (denials.length > 0 ? `: ${denials.join("; ")}.` : "."),
-            "Do not run it again in that form and do not look for a workaround of the policy. Commands that leave the sandbox must be plain commands without $(...), backticks or heredocs: write long text (such as a pull request description) to a temporary file and pass the file (gh pr create --body-file <file>).",
-            "Continue the task and finish with the JSON report the output schema requires. Mention a command you could not run under known_issues, or as the blocker if the task cannot be done without it.",
-          ].join(" ")
-        : "Relay Bridge: your last turn ended without the final JSON report. If any work is left, finish it now (including any background command you were waiting for); then answer with the JSON report the output schema requires.";
+    const now = Date.now();
+    const resetsAt = reason === "quota" ? resetFromMessage(detail, now) : undefined;
     await this.store.update(record.id, (r) => {
       r.status = "queued";
       r.process = undefined;
-      r.resumeConversationId = r.conversationId;
-      r.nextPrompt = prompt;
+      // A run that never got a conversation starts over from its brief
+      if (r.conversationId) {
+        r.resumeConversationId = r.conversationId;
+        r.nextPrompt = resumePrompt(reason, denials);
+      }
       r.continuations = number;
       r.denialsSeen = r.progress.permissionDenials.length;
-      r.warnings.push(
-        reason === "denied"
-          ? `The agent's turn ended at a command that needed approval${denials.length > 0 ? ` (${denials.join("; ")})` : ""}; Relay Bridge resumed the conversation and told it to continue without it (continuation ${number} of ${MAX_CONTINUATIONS}).`
-          : `The agent's turn ended without its report; Relay Bridge resumed the conversation and asked it to finish and report (continuation ${number} of ${MAX_CONTINUATIONS}).`,
-      );
+      if (reason === "quota") {
+        r.waiting = {
+          reason: "quota",
+          pool: r.quota?.pool,
+          resetsAt,
+          since: new Date(now).toISOString(),
+          checkAfter: new Date(now + this.config.quotaRecheckMs).toISOString(),
+        };
+      }
+      r.warnings.push(resumeWarning(reason, denials, number, resetsAt));
     });
-    this.log.warn(`task ${record.id}: no report (${reason}), continuing the conversation (${number})`);
+    this.log.warn(
+      reason === "quota"
+        ? `task ${record.id}: the quota ran out, waiting to continue the conversation`
+        : `task ${record.id}: no report (${reason}), continuing the conversation (${number})`,
+    );
   }
 
   private async restartWithoutResume(entry: Supervised, record: TaskRecord): Promise<void> {

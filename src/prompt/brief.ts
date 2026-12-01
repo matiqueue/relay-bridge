@@ -61,7 +61,7 @@ function gitRules(input: BriefInput): string[] {
   }
   if (g.allowCommit && g.allowPush && g.allowPullRequest) {
     rules.push(
-      `After pushing, open a draft pull request: write its description (following the repository's pull request template if it has one) to a file in \`${input.temporaryDirectory}\`, then run \`gh pr create --draft --base ${g.pullRequestBase ?? g.baseRef} --head ${g.branch} --title "<clear title>" --body-file <that file>\`. Never merge it.`,
+      `After pushing, open a draft pull request: write its description (following the repository's pull request template if it has one) to a file in \`${input.temporaryDirectory}\`, then run \`gh pr create --draft --base ${g.pullRequestBase ?? g.baseRef} --head ${g.branch} --title "<clear title>" --body-file <that file>\`. To change its title, description or labels later, run \`gh pr edit\` with flags only (e.g. \`gh pr edit --title "<title>" --body-file <file>\`): without a number, URL or branch it edits the pull request of your branch. Other pull requests, and the base, reviewers and assignees of yours, stay the lead's. Never merge it.`,
     );
   } else {
     rules.push("Do not open a pull request.");
@@ -70,6 +70,28 @@ function gitRules(input: BriefInput): string[] {
     "Never force-push, delete or rename branches or tags, run `git reset --hard` or `git clean`, or discard changes you did not make. These are blocked by policy anyway.",
   );
   return rules;
+}
+
+/**
+ * How shell commands meet the sandbox and the policy. Every rule here answers a way delegated runs used to end their
+ * turn at an approval headless mode cannot give (see `policy.ts` for how the CLI matches command lines).
+ */
+function shellRules(readOnly: boolean): string[] {
+  const denied = "A command denied by policy is a decision, not an obstacle: do not look for a workaround, report it.";
+  if (readOnly) {
+    return [
+      "Shell commands run in a sandbox where the repository is read-only: writes there fail. Do not request BypassSandbox — leaving the sandbox is not available in read-only tasks except for the `gh` reading commands and `npm view`/`pnpm view`.",
+      denied,
+    ];
+  }
+  return [
+    "Shell commands run in a sandbox. git, dependency installs, `npm view`/`pnpm view` and the `gh` commands that read or create pull requests and issues are pre-approved to run outside it (they need the network or the repository's shared .git directory): if one fails because of the sandbox, run it again with BypassSandbox.",
+    "Outside the sandbox a command line runs only when every command in it is pre-approved. Chaining pre-approved commands with `&&` works; adding `echo`, `ls`, `cat`, `export`, a redirection (`>`, `2>/dev/null`), `$(...)`, backticks or a heredoc makes the whole line need an approval that cannot be given here, and your turn ends. Run such helpers as separate commands.",
+    "Put every path that contains `(`, `)`, `[`, `]`, `{`, `}`, `*`, `?` or a space in single quotes, e.g. `git add 'app/(panel)/page.tsx'`; backslash escapes are not enough. Staging a whole directory works too.",
+    "Everything else, the project's checks, tests and builds included, runs inside the sandbox only. Never request BypassSandbox for it; if a check needs something the sandbox blocks (a database, docker, a local port, a cache outside the workspace), report which check could not run and why.",
+    "Not available in this run: `gh api`, `gh auth`, and merging, closing or reviewing pull requests.",
+    denied,
+  ];
 }
 
 export function buildBrief(input: BriefInput): string {
@@ -88,7 +110,7 @@ export function buildBrief(input: BriefInput): string {
     where.push(`Your workspace (current directory) is \`${input.repository}\`. Make all changes here.`);
   }
   where.push(
-    `Temporary files that are not part of the work (notes, a pull request description) go to \`${input.temporaryDirectory}\`. Your file tools cannot write anywhere else outside your workspace.`,
+    `Temporary files that are not part of the work (notes, a pull request description) go to \`${input.temporaryDirectory}\`, not to /tmp or another system directory. Your file tools cannot write anywhere else outside your workspace.`,
   );
   if (input.referenceDirectories.length > 0) {
     where.push(
@@ -109,9 +131,7 @@ export function buildBrief(input: BriefInput): string {
     "Report honestly. Never claim a check passed unless you ran it and saw it pass; list every command you ran under `tests` with its real outcome. A clear `blocked` or `partial` report is better than a guess presented as done.",
     "Never print, copy or commit secrets (tokens, keys, passwords, .env contents).",
     "When something is unclear, investigate the code and docs first, then take safe, reversible steps. Escalate only decisions that are outside the task.",
-    readOnly
-      ? "Shell commands run in a sandbox where the repository is read-only: writes there fail. Do not request BypassSandbox — leaving the sandbox is not available in read-only tasks except for `gh` reading commands. A command denied by policy is a decision, not an obstacle: do not look for a workaround, report it."
-      : "Shell commands run in a sandbox. Commands that need the network or the repository's shared .git directory (git commit, git push, gh, dependency installs) are pre-approved to run outside it: if one fails because of the sandbox, run it again with BypassSandbox. Commands that leave the sandbox must be plain commands — no `$(...)`, backticks or heredocs, or they are denied. Other commands cannot leave the sandbox: do not request BypassSandbox for them, and if one cannot work inside it, say so in your report. A command denied by policy is a decision, not an obstacle: do not look for a workaround, report it.",
+    ...shellRules(readOnly),
   ];
 
   const sections = [

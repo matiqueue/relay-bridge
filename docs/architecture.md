@@ -11,10 +11,23 @@ src/
 ├── server.ts                 the MCP tools: Zod input schemas, descriptions, JSON results
 ├── config.ts                 environment configuration
 ├── errors.ts                 RelayError codes the orchestrator can act on
+├── cli/
+│   ├── relay-bridge.ts       the relay-bridge command: the terminal UI, stats, flow --once
+│   ├── stats-command.ts      relay-bridge stats (no UI, --json)
+│   └── doctor.ts             npm run doctor
+├── tui/                      the terminal UI: read-only views of the task records
+│   ├── app.ts                menu, live flow, statistics; keys and refresh timers
+│   ├── flow.ts               the flow model and its animated drawing (lead → bridge → agents)
+│   ├── views.ts              the menu and the statistics view
+│   ├── canvas.ts             a grid of styled characters the views draw on
+│   ├── screen.ts             alternate screen, raw keys, restoring the terminal
+│   └── ansi.ts               256-color palette, NO_COLOR / FORCE_COLOR
 ├── tasks/
 │   ├── manager.ts            lifecycle: validate, isolate, queue, run, supervise, finalize, revise, cancel
 │   ├── store.ts              task directories, atomic writes, the supervision lock
 │   ├── verify.ts             git facts after a run; read-only after-check
+│   ├── choice.ts             a task's model choice: defaults and the roles each alias may play
+│   ├── cost.ts               a task's own usage and its share of the quota pool
 │   ├── views.ts              what the tools return
 │   └── types.ts              the task record
 ├── providers/
@@ -22,8 +35,10 @@ src/
 │   ├── registry.ts           providers by id
 │   └── antigravity/
 │       ├── provider.ts       agy: discovery, effort probe, starting a detached run
-│       ├── models.ts         `agy models` → hydrogen/neon/carbon aliases (no hardcoded ids)
-│       ├── events.ts         stream-json → normalised events; log compaction
+│       ├── catalog.ts        which model family each alias means (vendor, family, fallbacks)
+│       ├── models.ts         `agy models` → the catalog's aliases (one generic matcher, no hardcoded ids)
+│       ├── events.ts         stream-json → normalised events (per-step usage); log compaction
+│       ├── quota.ts          `agy -p /usage` → quota pools mapped to the aliases
 │       └── policy.ts         the per-run permission policy (allow/deny rules, sandbox settings)
 ├── prompt/
 │   ├── brief.ts              the brief every agent receives
@@ -41,8 +56,9 @@ src/
 ```ts
 interface AgentProvider {
   readonly id: string;
-  describe(options?): Promise<ProviderDescription>; // models behind the aliases, with efforts
-  resolveModel(alias, effort): Promise<ResolvedModel>; // throws, never substitutes
+  describe(options?): Promise<ProviderDescription>; // models behind the aliases, with efforts; the Orchestrator
+  resolveRun(choice): Promise<ResolvedRun>; // a single model, or the Orchestrator's planner + executor
+  readQuota(): Promise<QuotaSnapshot | undefined>; // the account's quota pools, no model call
   start(spec: RunSpec): Promise<RunHandle>; // a detached process writing events to spec.eventsPath
   parseEventLine(line): ProviderEvent | undefined; // init / step / result
   readonly processMarker: string;
@@ -54,8 +70,32 @@ Everything around it — validation, worktrees, the brief, persistence, supervis
 report events) means one more directory under `providers/`, one `register()` call in `app.ts`, and widening the
 `provider` enum of `delegate_task`. The aliases (`hydrogen`, `neon`, `carbon`, in `MODEL_ALIASES` in
 `src/providers/types.ts`) are Antigravity's today; another provider would bring its own and the alias enum would
-follow. Retired aliases (`argon`) are listed in `RETIRED_MODEL_ALIASES`: old task records keep them, a revision of
-such a task must name its model, and the successor is only suggested in the error.
+follow. What an alias means on Antigravity lives in `catalog.ts` as data: the vendor and family to look for in
+`agy models` ("Gemini 4 Neon (High)"; labels that put the version after the family, such as "Claude Opus 5.5 (High)",
+match too) and the aliases to fall back to when the account lacks it, always of the same vendor. Retired aliases
+(`argon`) are listed in `RETIRED_MODEL_ALIASES`: old task records keep them, a revision of such a task must name its
+model, and the successor is only suggested in the error.
+
+## Models and roles
+
+A task names `model` (the planner, or a model that runs alone), `executor` (or `none`) and an effort for each.
+`tasks/choice.ts` fills in the defaults — the Orchestrator with planner `neon` and executor `hydrogen` — and refuses
+roles an alias cannot play (the tuples `SINGLE_ALIASES`, `PLANNER_ALIASES`, `EXECUTOR_ALIASES` in `providers/types.ts`),
+before the provider is asked. `resolveRun` then finds the account's variants: a single model may fall back to another
+single model of the same vendor; Orchestrator roles never fall back.
+
+An Orchestrator run starts the variant named after its planner ("Orchestrator (Carbon)"), or "Orchestrator (Neon)" for
+a planner without one (Opus, as the CLI does itself), and names both roles in the run's settings, the way the CLI saves
+its own `/model` choice (captured from CLI 1.5.20; the shape is not documented):
+
+```json
+{ "orchestrator": { "planner": "Claude Opus 5.5 (High)", "executor": "Gemini 4 Neon (Medium)" } }
+```
+
+The values are `agy models` labels, which carry the effort; `--effort` does not apply to the Orchestrator. Claude
+models only ever run in these roles: there they draw on the Gemini quota (the pool that lists "Orchestrator (…)"),
+while standalone they would draw on the very small "Claude and GPT models" pool. The task record keeps the planner in
+`model`/`effort` and the variant and executor in `orchestrator`.
 
 ## A task's life
 
@@ -96,6 +136,30 @@ the PID in it is gone). Every instance's supervisor scans for tasks whose holder
 Agents are started detached, with their output going to files rather than pipes, so they survive the end of the
 session that started them. A queued task is started by the instance that holds its lock; the concurrency limit counts
 running tasks in the shared store.
+
+## What a task cost
+
+Two measurements, both written in the single finalize write:
+
+- **Tokens.** Every finished model step in the stream carries its own usage; the task adds them up over its runs
+  (`progress.usage`, `outcome.usage`, with `cacheReadTokens`). The CLI's result is not used for that: for a resumed
+  conversation it reports the conversation's running total (confirmed with CLI 1.5.19), which is kept as
+  `outcome.conversationUsage` when it differs. Records written before 0.3 kept that running total; `relay-bridge stats`
+  subtracts the parent's total from such a revision.
+- **Quota.** `readQuota()` asks `agy -p /usage --output-format json`, which answers locally without a model call, and
+  maps each pool to the aliases whose families its description lists. The task's pool is read before its first run
+  and after its last (`quota.atStart`, `quota.atFinish`), with the number of other tasks of that pool that ran in
+  between (`overlappingTasks`). The weekly window's difference is the task's share of a weekly limit when no other
+  task overlapped; when the window reset in between, nothing is claimed.
+
+## Waiting for quota and resuming
+
+Before a queued task starts, the scheduler reads its pool (`readQuota`, reused for `RELAY_BRIDGE_QUOTA_RECHECK_MS`) and
+keeps the task queued while a window of that pool is at zero, with `waiting` saying why (`tasks/waiting.ts`). A fresh
+reading decides, never the announced reset alone, so quota that comes back early is used at once. A run that stops on
+a quota error is not finalized: it goes back to the queue with `waiting` set, and resumes its own conversation with a
+short prompt once the pool has quota (`tasks/resume.ts`, reason `quota`, which does not count against the
+continuation limit). A wait spends no run time, because the timeout counts from each run's start.
 
 ## Revisions
 

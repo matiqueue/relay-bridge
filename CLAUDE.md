@@ -29,7 +29,8 @@ npm run test               # unit tests only (Vitest); a stand-in CLI (test/fixt
 npm run test:integration   # real Antigravity CLI runs: needs a signed-in account, uses quota, takes minutes
 npm run build              # dist/
 npm run doctor             # checks agy, the account, Hydrogen/Neon/Carbon and the data directory
-npm run stats              # local usage breakdown from ~/.relay-bridge/tasks (zero LLM tokens)
+npm run ui                 # the relay-bridge terminal UI: live flow of the agents and statistics (dist/cli/relay-bridge.js)
+npm run stats              # relay-bridge stats: local usage breakdown from ~/.relay-bridge/tasks (zero LLM tokens)
 npm run skill:install      # links skills/relay-bridge into ~/.claude/skills (test/skill.test.ts keeps it in sync)
 ```
 
@@ -39,13 +40,22 @@ npm run skill:install      # links skills/relay-bridge into ~/.claude/skills (te
 
 - **stdout is the MCP protocol.** Never write to it from the server; diagnostics go through `src/logger.ts` (stderr).
 - **No shell, ever.** Programs start through `runCommand`/`spawn` with argument arrays (`src/util/process.ts`).
-- **No hardcoded model ids.** `hydrogen`/`neon`/`carbon` are resolved from `agy models`
-  (`src/providers/antigravity/models.ts`). When all three are available on the account, each alias uses its own family
-  strictly; if a requested alias is missing from `agy models` (e.g. only `hydrogen` is available), `resolveModel` falls
-  back to an available alias and logs a warning on the task. `argon` is retired: never re-add it, and never map an old
+- **Roles, not just models.** A task runs Antigravity's Orchestrator by default (planner `neon` + executor
+  `hydrogen`); `model` is the planner or a single model, `executor` the executor or `none`. The roles each alias may
+  play are the tuples in `src/providers/types.ts` (`SINGLE_ALIASES`, `PLANNER_ALIASES`, `EXECUTOR_ALIASES`). Claude
+  (`opus`, `sonnet`) only ever plays Orchestrator roles: never add a standalone Claude run or a fallback to Claude.
+  The roles reach the CLI as `{"orchestrator": {"planner": <label>, "executor": <label>}}` in the run's settings.
+- **No hardcoded model ids.** Every alias is resolved from `agy models` (`src/providers/antigravity/models.ts`). The families are declared once, as data, in
+  `src/providers/antigravity/catalog.ts`: a new family is a catalog entry, never a new regular expression. When all
+  three are available on the account, each alias uses its own family strictly; if a requested alias is missing from
+  `agy models` (e.g. only `hydrogen` is available), `resolveModel` falls back to an available alias of the same vendor
+  and logs a warning on the task. `argon` is retired: never re-add it, and never map an old
   record's alias to another model silently (`RETIRED_MODEL_ALIASES` only names the successor in errors).
-- **Policy regexes are RE2** (the CLI is a native binary): no lookahead, no backreferences. `test/policy.test.ts`
-  checks the deny list against real command lines — extend it with every rule you add.
+- **Policy regexes use the CLI's word syntax** (`src/providers/antigravity/command-rules.ts`): the pattern is split on
+  spaces, each part is an anchored RE2 expression for one word (no lookahead, no backreferences), the parts match a
+  prefix of the command's words, and backslash escapes do not work (`\s`, `\b` make a rule that never matches). Build
+  rules with `wordsRule`/`wordAnywhereAfter`, start them with the literal command, and extend `test/policy.test.ts`
+  (it emulates the CLI's matching) with real command lines for every rule you add.
 - **A finished record is written once**, with status, report and verification together (`finalize` in
   `src/tasks/manager.ts`): readers that see a finished status must see everything.
 - Provider-specific code stays under `src/providers/<id>/`; the task manager and the tools are provider-neutral.

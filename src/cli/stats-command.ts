@@ -1,18 +1,17 @@
-#!/usr/bin/env node
 import { loadConfig } from "../config.js";
 import { computeStats, formatStatsTable, formatTaskDetail, parseStatsArgs, STATS_HELP } from "../tasks/stats.js";
 import { TaskStore } from "../tasks/store.js";
 import { VERSION } from "../version.js";
 
 /**
- * `relay-stats` / `npm run stats`: prints local usage views (model shares, sessions/tasks, projects, daily activity,
+ * `relay-bridge stats …` / `npm run stats`: prints local usage views (model shares, tasks, projects, daily activity,
  * or a single task card) straight from `~/.relay-bridge/tasks` with zero LLM calls — useful both in a terminal and
- * inside Claude Code via `!relay-stats`.
+ * inside Claude Code via `!relay-bridge stats`.
  */
-async function main(): Promise<number> {
+export async function runStats(argv: readonly string[]): Promise<number> {
   let options;
   try {
-    options = parseStatsArgs(process.argv.slice(2));
+    options = parseStatsArgs(argv);
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     return 2;
@@ -28,11 +27,13 @@ async function main(): Promise<number> {
 
   if (options.taskId) {
     const record = await store.get(options.taskId);
+    // An older revision's usage is told apart from its parent's conversation total with the parent's record
+    const parent = record.revisionOf ? await store.get(record.revisionOf).catch(() => undefined) : undefined;
     if (options.json) {
-      const stats = computeStats([record]);
-      process.stdout.write(`${JSON.stringify(stats.tasks[0] ?? null, null, 2)}\n`);
+      const stats = computeStats(parent ? [record, parent] : [record]);
+      process.stdout.write(`${JSON.stringify(stats.tasks.find((t) => t.id === record.id) ?? null, null, 2)}\n`);
     } else {
-      process.stdout.write(formatTaskDetail(record, VERSION));
+      process.stdout.write(formatTaskDetail(record, VERSION, parent));
     }
     return 0;
   }
@@ -51,11 +52,3 @@ async function main(): Promise<number> {
   }
   return 0;
 }
-
-main().then(
-  (code) => process.exit(code),
-  (error: unknown) => {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    process.exit(1);
-  },
-);

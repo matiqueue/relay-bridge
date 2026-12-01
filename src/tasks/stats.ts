@@ -1,5 +1,7 @@
 import path from "node:path";
-import { EFFORTS, MODEL_ALIASES, RETIRED_MODEL_ALIASES, type Effort, type ExecutionMode } from "../providers/types.js";
+import { EFFORTS, RETIRED_MODEL_ALIASES, SINGLE_ALIASES, type Effort, type ExecutionMode } from "../providers/types.js";
+import type { TokenUsage } from "../providers/types.js";
+import { ownUsage, weeklyShareUsed } from "./cost.js";
 import { redact, truncate } from "../security/redact.js";
 import { isTaskId } from "./store.js";
 import { TASK_STATUSES, type TaskRecord, type TaskStatus } from "./types.js";
@@ -68,6 +70,9 @@ export interface ModelStats {
   readonly failed: number;
   readonly tokens: number;
   readonly tokenSharePct: number;
+  /** Share of its pool's weekly limit (in %) used by the tasks that ran alone in the pool; undefined: none did. */
+  readonly quotaPct: number | undefined;
+  readonly quotaMeasured: number;
   readonly avgDurationSeconds: number | undefined;
 }
 
@@ -112,6 +117,9 @@ export interface TaskRow {
   readonly steps: number;
   readonly toolCalls: number;
   readonly tokens: number;
+  readonly cachedTokens: number;
+  /** Share of its pool's weekly limit (in %), when the task ran alone in the pool. */
+  readonly quotaPct: number | undefined;
   readonly durationSeconds: number | undefined;
   readonly project: string;
   readonly title: string;
@@ -133,9 +141,12 @@ export interface UsageStats {
     readonly input: number;
     readonly output: number;
     readonly thinking: number;
+    readonly cached: number;
     readonly total: number;
     readonly tasksWithUsage: number;
   };
+  /** Per quota pool: the weekly-limit share (in %) used by the tasks that ran alone in it. */
+  readonly quota: readonly { readonly pool: string; readonly pct: number; readonly tasks: number }[];
   readonly durationSeconds: {
     readonly total: number;
     readonly average: number | undefined;
@@ -156,7 +167,7 @@ export interface UsageStats {
   readonly tasks: readonly TaskRow[];
 }
 
-export const STATS_HELP = `Usage: relay-stats [view | task-id] [window] [filters] [options]
+export const STATS_HELP = `Usage: relay-bridge stats [view | task-id] [window] [filters] [options]
 
 Local Relay Bridge usage statistics from ~/.relay-bridge/tasks (zero LLM tokens).
 
@@ -178,7 +189,7 @@ Time windows (default: all):
   --days <n>         Alias for <n>d
 
 Filters (combine freely, comma-separated values supported):
-  -m, --model <list>   Filter by model alias (e.g. neon,carbon)
+  -m, --model <list>   Filter by model alias or Orchestrator pair (e.g. neon,hydrogen or neon+hydrogen)
   -s, --status <list>  Filter by status (e.g. failed,timed_out or running,queued)
   -e, --effort <list>  Filter by effort (low, medium, high, xhigh, max)
   --mode <list>        Filter by mode (modify, read_only)
@@ -193,12 +204,12 @@ Options:
   -h, --help           Show this help message
 
 Examples:
-  relay-stats                           Summary of all tasks
-  relay-stats 7d                        Summary of the last 7 days
-  relay-stats sessions 24h              Tasks from the last 24 hours
-  relay-stats tasks -s failed,timed_out Only failed or timed-out tasks
-  relay-stats projects --sort tokens    Projects ranked by token usage
-  relay-stats full today                Full breakdown for today
+  relay-bridge stats                           Summary of all tasks
+  relay-bridge stats 7d                        Summary of the last 7 days
+  relay-bridge stats sessions 24h              Tasks from the last 24 hours
+  relay-bridge stats tasks -s failed,timed_out Only failed or timed-out tasks
+  relay-bridge stats projects --sort tokens    Projects ranked by token usage
+  relay-bridge stats full today                Full breakdown for today
 `;
 
 const EMPTY_FILTERS: StatsFilters = {
@@ -475,8 +486,7 @@ function recordDurationSeconds(record: TaskRecord): number | undefined {
   return undefined;
 }
 
-function recordTokens(record: TaskRecord): number {
-  const usage = record.outcome?.usage;
+function usageTokens(usage: TokenUsage | undefined): number {
   if (!usage) return 0;
   return usage.totalTokens || usage.inputTokens + usage.outputTokens + usage.thinkingTokens;
 }
@@ -501,7 +511,12 @@ function roundPct(part: number, total: number): number {
 }
 
 function matchesFilters(record: TaskRecord, filters: StatsFilters): boolean {
-  if (filters.models.length > 0 && !filters.models.includes(String(record.model.alias).toLowerCase())) return false;
+  if (filters.models.length > 0) {
+    // A model filter matches a task's planner or single model, its executor, or the pair ("neon+hydrogen")
+    const executor = record.orchestrator?.executor.alias;
+    const names = [record.model.alias, executor, executor ? `${record.model.alias}+${executor}` : undefined];
+    if (!names.some((name) => name !== undefined && filters.models.includes(String(name).toLowerCase()))) return false;
+  }
   if (filters.statuses.length > 0 && !filters.statuses.includes(record.status)) return false;
   if (filters.modes.length > 0 && !filters.modes.includes(record.mode)) return false;
   if (filters.efforts.length > 0 && !filters.efforts.includes(record.effort)) return false;
@@ -517,12 +532,23 @@ interface ModelBucket {
   completed: number;
   failed: number;
   tokens: number;
+  quotaShare: number;
+  quotaMeasured: number;
   durationSum: number;
   durationCount: number;
 }
 
 function emptyBucket(): ModelBucket {
-  return { tasks: 0, completed: 0, failed: 0, tokens: 0, durationSum: 0, durationCount: 0 };
+  return {
+    tasks: 0,
+    completed: 0,
+    failed: 0,
+    tokens: 0,
+    quotaShare: 0,
+    quotaMeasured: 0,
+    durationSum: 0,
+    durationCount: 0,
+  };
 }
 
 export function computeStats(
@@ -563,12 +589,16 @@ export function computeStats(
     { tasks: number; completed: number; failed: number; tokens: number; duration: number }
   >();
 
-  for (const alias of MODEL_ALIASES) buckets.set(alias, emptyBucket());
+  for (const alias of SINGLE_ALIASES) buckets.set(alias, emptyBucket());
 
   let inputTokens = 0;
   let outputTokens = 0;
   let thinkingTokens = 0;
+  let cachedTokens = 0;
   let totalTokens = 0;
+  // A revision's parent may lie outside the window or the filters: look it up among all records
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const poolQuota = new Map<string, { share: number; tasks: number }>();
   let tasksWithUsage = 0;
   let totalDuration = 0;
   let tasksWithDuration = 0;
@@ -587,7 +617,10 @@ export function computeStats(
 
     effortCounts.set(record.effort, (effortCounts.get(record.effort) ?? 0) + 1);
 
-    const alias: string = record.model.alias;
+    // An Orchestrator task is counted under its pair: planner+executor
+    const alias: string = record.orchestrator
+      ? `${record.model.alias}+${record.orchestrator.executor.alias}`
+      : record.model.alias;
     const isCompleted = record.status === "completed";
     const isFailed = record.status === "failed" || record.status === "timed_out";
 
@@ -625,18 +658,30 @@ export function computeStats(
     if (isCompleted) dayEntry.completed++;
     if (isFailed) dayEntry.failed++;
 
-    const usage = record.outcome?.usage;
-    const taskTotalTokens = recordTokens(record);
+    const usage = ownUsage(record, record.revisionOf ? byId.get(record.revisionOf) : undefined);
+    const taskTotalTokens = usageTokens(usage);
     if (usage) {
       inputTokens += usage.inputTokens;
       outputTokens += usage.outputTokens;
       thinkingTokens += usage.thinkingTokens;
+      cachedTokens += usage.cacheReadTokens ?? 0;
       totalTokens += taskTotalTokens;
       bucket.tokens += taskTotalTokens;
       meEntry.bucket.tokens += taskTotalTokens;
       projEntry.tokens += taskTotalTokens;
       dayEntry.tokens += taskTotalTokens;
       tasksWithUsage++;
+    }
+
+    const quotaUsed = weeklyShareUsed(record.quota);
+    const quotaAlone = quotaUsed?.alone ? quotaUsed.share : undefined;
+    if (quotaAlone !== undefined && record.quota) {
+      bucket.quotaShare += quotaAlone;
+      bucket.quotaMeasured++;
+      const pool = poolQuota.get(record.quota.pool) ?? { share: 0, tasks: 0 };
+      pool.share += quotaAlone;
+      pool.tasks++;
+      poolQuota.set(record.quota.pool, pool);
     }
 
     const duration = recordDurationSeconds(record);
@@ -671,6 +716,8 @@ export function computeStats(
       steps: record.progress.steps,
       toolCalls: record.progress.toolCalls,
       tokens: taskTotalTokens,
+      cachedTokens: usage?.cacheReadTokens ?? 0,
+      quotaPct: quotaAlone !== undefined ? Math.round(quotaAlone * 1000) / 10 : undefined,
       durationSeconds: duration !== undefined ? Math.round(duration) : undefined,
       project: proj,
       title: truncate(redact(record.title), 52),
@@ -682,9 +729,9 @@ export function computeStats(
   }
 
   const totalTasks = filtered.length;
-  const knownAliases = new Set<string>(MODEL_ALIASES);
+  const knownAliases = new Set<string>(SINGLE_ALIASES);
   const extraAliases = [...buckets.keys()].filter((alias) => !knownAliases.has(alias)).sort();
-  const orderedAliases = [...MODEL_ALIASES, ...extraAliases];
+  const orderedAliases = [...SINGLE_ALIASES, ...extraAliases];
 
   const models: ModelStats[] = orderedAliases.map((alias) => {
     const b = buckets.get(alias) ?? emptyBucket();
@@ -697,6 +744,8 @@ export function computeStats(
       failed: b.failed,
       tokens: b.tokens,
       tokenSharePct: roundPct(b.tokens, totalTokens),
+      quotaPct: b.quotaMeasured > 0 ? Math.round(b.quotaShare * 1000) / 10 : undefined,
+      quotaMeasured: b.quotaMeasured,
       avgDurationSeconds: b.durationCount > 0 ? Math.round(b.durationSum / b.durationCount) : undefined,
     };
   });
@@ -786,9 +835,15 @@ export function computeStats(
       input: inputTokens,
       output: outputTokens,
       thinking: thinkingTokens,
+      cached: cachedTokens,
       total: totalTokens,
       tasksWithUsage,
     },
+    quota: [...poolQuota.entries()].map(([pool, q]) => ({
+      pool,
+      pct: Math.round(q.share * 1000) / 10,
+      tasks: q.tasks,
+    })),
     durationSeconds: {
       total: Math.round(totalDuration),
       average: tasksWithDuration > 0 ? Math.round(totalDuration / tasksWithDuration) : undefined,
@@ -881,6 +936,7 @@ function renderSummarySection(stats: UsageStats): string[] {
         align: "right",
         value: (m) => (stats.tokens.total > 0 && m.tokens > 0 ? `${m.tokenSharePct.toFixed(1)}%` : "-"),
       },
+      { header: "Quota", align: "right", value: (m) => (m.quotaPct !== undefined ? `${m.quotaPct.toFixed(1)}%` : "-") },
       { header: "Avg time", align: "right", value: (m) => formatDuration(m.avgDurationSeconds) },
     ],
     stats.models,
@@ -897,8 +953,15 @@ function renderSummarySection(stats: UsageStats): string[] {
 
   if (stats.tokens.total > 0) {
     lines.push(
-      `Tokens:   ${formatTokens(stats.tokens.total)} total (${formatTokens(stats.tokens.input)} in · ${formatTokens(stats.tokens.output)} out · ${formatTokens(stats.tokens.thinking)} thinking)`,
+      `Tokens:   ${formatTokens(stats.tokens.total)} total (${formatTokens(stats.tokens.input)} in · ${formatTokens(stats.tokens.output)} out · ${formatTokens(stats.tokens.thinking)} thinking)${stats.tokens.cached > 0 ? ` · ${formatTokens(stats.tokens.cached)} read from cache` : ""}`,
     );
+  }
+
+  if (stats.quota.length > 0) {
+    const poolParts = stats.quota.map(
+      (q) => `${q.pool} ${q.pct.toFixed(1)}% (${q.tasks} task${q.tasks === 1 ? "" : "s"})`,
+    );
+    lines.push(`Quota:    ${poolParts.join(" · ")} of a weekly limit, by tasks that had their pool to themselves`);
   }
 
   if (stats.byEffort.length > 0) {
@@ -1005,6 +1068,7 @@ function renderTasksSection(stats: UsageStats, limit: number): string[] {
       { header: "Status", value: (t) => t.status },
       { header: "Tools", align: "right", value: (t) => String(t.toolCalls) },
       { header: "Tokens", align: "right", value: (t) => (t.tokens > 0 ? formatTokens(t.tokens) : "-") },
+      { header: "Quota", align: "right", value: (t) => (t.quotaPct !== undefined ? `${t.quotaPct.toFixed(1)}%` : "-") },
       { header: "Time", align: "right", value: (t) => formatDuration(t.durationSeconds) },
       { header: "Project", value: (t) => truncate(t.project, 20) },
       { header: "Title", value: (t) => truncate(t.title, 36) },
@@ -1054,23 +1118,31 @@ export function formatStatsTable(stats: UsageStats, version: string, view: Stats
   return `${lines.join("\n")}\n`;
 }
 
-export function formatTaskDetail(record: TaskRecord, version: string): string {
+export function formatTaskDetail(record: TaskRecord, version: string, parent?: TaskRecord): string {
   const duration = recordDurationSeconds(record);
-  const usage = record.outcome?.usage;
-  const totalTokens = recordTokens(record);
+  const usage = ownUsage(record, parent);
+  const totalTokens = usageTokens(usage);
+  const quota = weeklyShareUsed(record.quota);
   const lines = [
     `Relay Bridge ${version} — task ${record.id}`,
     "",
     `Title:    ${redact(record.title)}`,
     `Status:   ${record.status}${record.revisionOf ? ` (revision ${record.revisionNumber} of ${record.revisionOf})` : ""}`,
-    `Model:    ${record.model.alias} (${record.model.label}) · effort ${record.effort}`,
+    record.orchestrator
+      ? `Model:    Orchestrator · planner ${record.model.alias} (${record.model.label}) · executor ${record.orchestrator.executor.alias} (${record.orchestrator.executor.label})`
+      : `Model:    ${record.model.alias} (${record.model.label}) · effort ${record.effort}`,
     `Mode:     ${record.mode} (${record.isolation}) · project ${projectName(record.workingDirectory)}`,
     `Created:  ${shortTimestamp(record.createdAt)} · duration ${formatDuration(duration)}`,
     `Progress: ${record.progress.steps} steps · ${record.progress.toolCalls} tool calls · ${record.progress.permissionDenials.length} denials`,
   ];
   if (usage) {
     lines.push(
-      `Tokens:   ${formatTokens(totalTokens)} total (${formatTokens(usage.inputTokens)} in · ${formatTokens(usage.outputTokens)} out · ${formatTokens(usage.thinkingTokens)} thinking)`,
+      `Tokens:   ${formatTokens(totalTokens)} total (${formatTokens(usage.inputTokens)} in · ${formatTokens(usage.outputTokens)} out · ${formatTokens(usage.thinkingTokens)} thinking)${usage.cacheReadTokens ? ` · ${formatTokens(usage.cacheReadTokens)} read from cache` : ""}`,
+    );
+  }
+  if (record.quota && quota) {
+    lines.push(
+      `Quota:    ${(quota.share * 100).toFixed(1)}% of the ${record.quota.pool} weekly limit${quota.alone ? "" : ` (with ${record.quota.overlappingTasks ?? "other"} overlapping task${record.quota.overlappingTasks === 1 ? "" : "s"})`}`,
     );
   }
   if (record.git) {

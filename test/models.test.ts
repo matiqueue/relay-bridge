@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { otherModels, parseEffortProbe, parseModelList, resolveAlias } from "../src/providers/antigravity/models.js";
-import { MODEL_ALIASES } from "../src/providers/types.js";
+import { MODEL_CATALOG } from "../src/providers/antigravity/catalog.js";
+import {
+  orchestratorFor,
+  otherModels,
+  parseEffortProbe,
+  parseModelList,
+  resolveAlias,
+  resolveOrchestrator,
+} from "../src/providers/antigravity/models.js";
+import { MODEL_ALIASES, playsRole } from "../src/providers/types.js";
 
 // The format of `agy models` (1.5.16): a progress line, then "<id>\t<label>", in the CLI's own order
 const LISTING = `Fetching available models...
@@ -98,21 +106,63 @@ describe("resolveAlias", () => {
     const carbon = resolveAlias(withoutCarbon, "carbon");
     expect(carbon.available).toBe(false);
     expect(carbon.variants).toEqual([]);
-    expect(carbon.note).toMatch(/No Gemini carbon model/);
+    expect(carbon.note).toMatch(/No Gemini Carbon model/);
   });
 
   it("lists the remaining models for transparency", () => {
     const used = MODEL_ALIASES.map((alias) => resolveAlias(models, alias));
-    expect(otherModels(models, used)).toEqual([
+    expect(otherModels(models, used, resolveOrchestrator(models))).toEqual([
       "Gemini 4 Argon (Medium)",
       "Gemini 4 Argon (High)",
       "Gemini 4 Argon (Low)",
-      "Orchestrator (Neon)",
-      "Orchestrator (Carbon)",
       "Orchestrator (Argon)",
       "Gemini 3.8 Flash (High)",
-      "Claude Opus 5.5 (High)",
     ]);
+  });
+});
+
+describe("resolveOrchestrator", () => {
+  const models = parseModelList(LISTING);
+
+  it("finds the Orchestrator variants and leaves retired planners out", () => {
+    expect(resolveOrchestrator(models)).toEqual({
+      available: true,
+      variants: [
+        { modelId: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)" },
+        { modelId: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" },
+      ],
+      note: undefined,
+    });
+    expect(resolveOrchestrator(models.filter((m) => !m.label.startsWith("Orchestrator"))).available).toBe(false);
+  });
+
+  it("starts the planner's own variant, else Neon's", () => {
+    const orchestrator = resolveOrchestrator(models);
+    expect(orchestratorFor(orchestrator, "Carbon")?.modelId).toBe("gemini-pro-orchestrator");
+    expect(orchestratorFor(orchestrator, "Neon")?.modelId).toBe("gemini-pro-orchestrator-neon");
+    expect(orchestratorFor(orchestrator, "Opus")?.modelId).toBe("gemini-pro-orchestrator-neon");
+  });
+});
+
+describe("MODEL_CATALOG", () => {
+  it("has exactly one entry per alias", () => {
+    expect(Object.keys(MODEL_CATALOG).sort()).toEqual([...MODEL_ALIASES].sort());
+  });
+
+  it("falls back only between single models, never for an Orchestrator-only role", () => {
+    for (const alias of MODEL_ALIASES) {
+      const { fallbacks } = MODEL_CATALOG[alias];
+      if (!playsRole(alias, "single")) expect(fallbacks, alias).toEqual([]);
+      for (const fallback of fallbacks) expect(playsRole(fallback, "single"), `${alias} -> ${fallback}`).toBe(true);
+    }
+  });
+
+  it("only falls back within the same vendor, never to itself", () => {
+    for (const alias of MODEL_ALIASES) {
+      const { vendor, fallbacks } = MODEL_CATALOG[alias];
+      expect(fallbacks, alias).not.toContain(alias);
+      for (const fallback of fallbacks) expect(MODEL_CATALOG[fallback].vendor, `${alias} -> ${fallback}`).toBe(vendor);
+    }
   });
 });
 

@@ -32,12 +32,77 @@ describe("parseAgyEventLine", () => {
     );
   });
 
+  it("recognises the CLI's denial in the tool error (1.5.19), never in a command's output", () => {
+    const denied = JSON.stringify({
+      event: "step_update",
+      step_update: {
+        step_index: 6,
+        state: "ERROR",
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: {
+          name: "run_command",
+          parameters: { CommandLine: "gh api user" },
+          error: {
+            type: "TOOL_ERROR",
+            message:
+              'permission check failed for unsandboxed "gh api user": Permission denied for unsandboxed(gh api user). Matches user-configured deny rule.',
+          },
+        },
+      },
+    });
+    expect(parseAgyEventLine(denied)).toMatchObject({
+      permissionDenied: expect.stringMatching(/^permission check failed/),
+    });
+
+    const testOutput = JSON.stringify({
+      event: "step_update",
+      step_update: {
+        step_index: 7,
+        state: "DONE",
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: {
+          name: "run_command",
+          parameters: { CommandLine: "pnpm test" },
+          output: "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock",
+        },
+      },
+    });
+    expect(parseAgyEventLine(testOutput)).toMatchObject({ permissionDenied: undefined });
+  });
+
   it("recognises a permission denial", () => {
     const event = parseAgyEventLine(DENIED);
     expect(event?.kind === "step" && event.permissionDenied).toMatch(
       /Permission denied for command\(git reset --hard HEAD~1\)/,
     );
     expect(event?.kind === "step" && event.toolError).toMatch(/deny rule/);
+  });
+
+  it("reads a finished model step's own usage, cached input included", () => {
+    const step = (state: string) =>
+      JSON.stringify({
+        event: "step_update",
+        step_update: {
+          step_index: 12,
+          state,
+          step_type: "agent_response",
+          usage: {
+            input_tokens: 423,
+            output_tokens: 3,
+            thinking_tokens: 0,
+            cache_read_tokens: 32525,
+            total_tokens: 426,
+          },
+        },
+      });
+    expect(parseAgyEventLine(step("DONE"))).toMatchObject({
+      kind: "step",
+      usage: { inputTokens: 423, outputTokens: 3, thinkingTokens: 0, cacheReadTokens: 32525, totalTokens: 426 },
+    });
+    expect(parseAgyEventLine(step("ACTIVE"))).toMatchObject({ kind: "step", usage: undefined });
+    expect(parseAgyEventLine(RESULT)).toMatchObject({ usage: { cacheReadTokens: 50676 } });
   });
 
   it("keeps streaming text deltas", () => {

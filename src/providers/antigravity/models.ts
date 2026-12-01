@@ -1,11 +1,27 @@
-import { EFFORTS, type AliasResolution, type Effort, type ModelAlias, type ModelVariant } from "../types.js";
+import {
+  EFFORTS,
+  type AliasResolution,
+  type Effort,
+  type ModelAlias,
+  type ModelVariant,
+  type OrchestratorResolution,
+} from "../types.js";
+import {
+  MODEL_CATALOG,
+  ORCHESTRATOR_BASE_FAMILY,
+  ORCHESTRATOR_LABEL,
+  RETIRED_PLANNER_FAMILIES,
+  type ModelFamily,
+} from "./catalog.js";
 
 /**
- * Model discovery for the Antigravity CLI. Nothing here hardcodes a model identifier: `agy models` lists the
- * account's models as "<id>\t<label>", and an alias is matched by the family name in both the id and the label
- * ("gemini-4-neon-high" / "Gemini 4 Neon (High)"). When the account has several generations of a family, the newest
- * one is used. Orchestrator variants ("Orchestrator (Neon)", "Orchestrator (Carbon)") are a different product (a
- * planner + executor pair) and are never matched; neither are families that are not an alias (Argon, Flash).
+ * Model discovery for the Antigravity CLI. Nothing here hardcodes a model identifier or a family: `agy models` lists
+ * the account's models as "<id>\t<label>", and an alias is matched by the vendor and family of its catalog entry
+ * (catalog.ts), in the id or the label, whichever order the vendor writes them in: "gemini-4-neon-high" /
+ * "Gemini 4 Neon (High)", "claude-sonnet-5-5-high" / "Claude Sonnet 5.5 (High)". When the account has several
+ * generations of a family, the newest one is used. Orchestrator variants ("Orchestrator (Neon)", "Orchestrator
+ * (Carbon)") never match a family: they are found by `resolveOrchestrator`. Families without an alias (Argon, Flash,
+ * GPT-OSS) are never used.
  */
 export interface ListedModel {
   readonly id: string;
@@ -43,21 +59,50 @@ interface Candidate extends ModelVariant {
   readonly familyLabel: string;
 }
 
-function parseCandidate(model: ListedModel, alias: ModelAlias): Candidate | undefined {
-  const idMatch = new RegExp(`^gemini-(\\d+(?:\\.\\d+)*)-${alias}-(low|medium|high|xhigh|max)$`, "i").exec(model.id);
-  const labelMatch = new RegExp(`^Gemini\\s+(\\d+(?:\\.\\d+)*)\\s+${alias}\\s*\\(([^)]+)\\)$`, "i").exec(model.label);
-  if (!idMatch && !labelMatch) return undefined;
-  const version = (idMatch?.[1] ?? labelMatch?.[1] ?? "0").split(".").map(Number);
-  const effortText = (idMatch?.[2] ?? labelMatch?.[2] ?? "").toLowerCase();
-  const effort = EFFORT_BY_LABEL[effortText];
-  if (!effort) return undefined;
-  const name = alias.charAt(0).toUpperCase() + alias.slice(1);
+/**
+ * The id and the label of one family. Both have the same groups: 1 the version when it comes before the family
+ * name (Gemini), 2 the version when it comes after it (Claude), 3 the effort.
+ */
+interface FamilyPatterns {
+  readonly id: RegExp;
+  readonly label: RegExp;
+}
+
+/** "4", "3.8"; ids write "5.5" as "5-5". */
+const LABEL_VERSION = String.raw`\d+(?:\.\d+)*`;
+const ID_VERSION = String.raw`\d+(?:[.-]\d+)*`;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function familyPatterns({ vendor, family }: ModelFamily): FamilyPatterns {
+  const v = escapeRegExp(vendor);
+  const f = escapeRegExp(family);
+  return {
+    id: new RegExp(`^${v}-(?:(${ID_VERSION})-${f}|${f}-(${ID_VERSION}))-(${EFFORTS.join("|")})$`, "i"),
+    label: new RegExp(`^${v}\\s+(?:(${LABEL_VERSION})\\s+${f}|${f}\\s+(${LABEL_VERSION}))\\s*\\(([^)]+)\\)$`, "i"),
+  };
+}
+
+function parseCandidate(model: ListedModel, spec: ModelFamily, patterns: FamilyPatterns): Candidate | undefined {
+  // The id decides when both match, as it always has; the label covers ids in a format nobody announced
+  const match = patterns.id.exec(model.id) ?? patterns.label.exec(model.label);
+  if (!match) return undefined;
+  const effort = EFFORT_BY_LABEL[(match[3] ?? "").toLowerCase()];
+  const versionText = match[1] ?? match[2];
+  if (!effort || versionText === undefined) return undefined;
+  const version = versionText.split(/[.-]/).map(Number);
+  const versionLabel = version.join(".");
   return {
     modelId: model.id,
     label: model.label,
     effort,
     version,
-    familyLabel: `Gemini ${version.join(".")} ${name}`,
+    familyLabel:
+      match[1] !== undefined
+        ? `${spec.vendor} ${versionLabel} ${spec.family}`
+        : `${spec.vendor} ${spec.family} ${versionLabel}`,
   };
 }
 
@@ -74,15 +119,20 @@ export function effortRank(effort: Effort): number {
 }
 
 export function resolveAlias(models: readonly ListedModel[], alias: ModelAlias): AliasResolution {
-  const candidates = models.map((model) => parseCandidate(model, alias)).filter((c): c is Candidate => c !== undefined);
+  const spec = MODEL_CATALOG[alias];
+  const patterns = familyPatterns(spec);
+  const candidates = models
+    .map((model) => parseCandidate(model, spec, patterns))
+    .filter((c): c is Candidate => c !== undefined);
   if (candidates.length === 0) {
     return {
       alias,
+      vendor: spec.vendor,
       available: false,
       family: undefined,
       variants: [],
       efforts: [],
-      note: `No Gemini ${alias} model is available to the signed-in Antigravity account (agy models lists none).`,
+      note: `No ${spec.vendor} ${spec.family} model is available to the signed-in Antigravity account (agy models lists none).`,
     };
   }
   const newest = candidates.reduce((best, c) => (compareVersions(c.version, best.version) > 0 ? c : best));
@@ -94,6 +144,7 @@ export function resolveAlias(models: readonly ListedModel[], alias: ModelAlias):
     .map(({ modelId, label, effort }) => ({ modelId, label, effort }));
   return {
     alias,
+    vendor: spec.vendor,
     available: true,
     family: newest.familyLabel,
     variants,
@@ -102,9 +153,38 @@ export function resolveAlias(models: readonly ListedModel[], alias: ModelAlias):
   };
 }
 
+/** The Orchestrator variants the account lists, retired planners left out. */
+export function resolveOrchestrator(models: readonly ListedModel[]): OrchestratorResolution {
+  const variants = models
+    .filter((m) => {
+      const family = ORCHESTRATOR_LABEL.exec(m.label)?.[1];
+      return family !== undefined && !RETIRED_PLANNER_FAMILIES.includes(family);
+    })
+    .map(({ id, label }) => ({ modelId: id, label }));
+  return {
+    available: variants.length > 0,
+    variants,
+    note: variants.length > 0 ? undefined : "The signed-in Antigravity account lists no Orchestrator (agy models).",
+  };
+}
+
+/** The variant to start for a planner: its own ("Orchestrator (Carbon)"), else Neon's, else any. */
+export function orchestratorFor(resolution: OrchestratorResolution, plannerFamily: string) {
+  const byFamily = (family: string) =>
+    resolution.variants.find((v) => ORCHESTRATOR_LABEL.exec(v.label)?.[1]?.toLowerCase() === family.toLowerCase());
+  return byFamily(plannerFamily) ?? byFamily(ORCHESTRATOR_BASE_FAMILY) ?? resolution.variants[0];
+}
+
 /** Models the account has that are neither alias, for transparency in list_available_models. */
-export function otherModels(models: readonly ListedModel[], used: readonly AliasResolution[]): string[] {
-  const usedIds = new Set(used.flatMap((r) => r.variants.map((v) => v.modelId)));
+export function otherModels(
+  models: readonly ListedModel[],
+  used: readonly AliasResolution[],
+  orchestrator?: OrchestratorResolution,
+): string[] {
+  const usedIds = new Set([
+    ...used.flatMap((r) => r.variants.map((v) => v.modelId)),
+    ...(orchestrator?.variants.map((v) => v.modelId) ?? []),
+  ]);
   return models.filter((m) => !usedIds.has(m.id)).map((m) => m.label);
 }
 

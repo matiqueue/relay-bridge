@@ -62,25 +62,57 @@ Always denied (modify and read-only), among others:
 - `gh pr merge/close/review`, `gh repo delete/edit/rename/archive`, `gh release`, `gh secret`, `gh variable`,
   `gh api`, `gh auth`, `gh workflow`, `gh run`, `gh ruleset`, `gh issue close/delete`;
 - `npm publish/unpublish/deprecate/owner/token/login/adduser`, `sudo`, `su`, `security`, `defaults write`,
-  `launchctl`, `osascript`, `crontab`, `rm` of `/` or the home directory, piping a download into a shell;
+  `launchctl`, `osascript`, `crontab`, `rm` of `/` or the home directory;
 - file-tool writes to the repository's `.git` directory and its hooks, and to reference directories.
 
-Depending on the task: `git push` and `gh pr create` are denied unless `push` / `open_pull_request` are set;
-`git commit` is denied when `commit: false`.
+The rules that look for a word anywhere among a command's arguments (a force flag after the branch, a protected
+branch as the destination, `--output` in read-only runs) are `command(regex:…)` rules in the syntax the CLI evaluates
+(`src/providers/antigravity/command-rules.ts`): the pattern is split on spaces, each part is an anchored expression for
+one word, the parts match a prefix of the command's words, and backslash escapes do not work. Such a rule cannot say
+"anywhere", so each one is spelled out for the first 12 argument positions and for `git -C <dir>` / `git -c <name=value>`
+in front. Antigravity CLI 1.5.19 was probed with the rules: `git push -u origin x --force`, `git push origin main`,
+`git push -u origin HEAD:dev` and `git -C <repo> push origin main` are denied, `git push -u origin <task branch>`
+runs. `test/policy.test.ts` checks every rule with an emulation of this matching, not with JavaScript's
+`RegExp.test`. Piping a download into a shell cannot be expressed this way (each command of a pipe is checked on its
+own); the sandbox confines it instead: no network beyond the registry and GitHub hosts, no writes outside the
+workspace.
 
-Allowed to run outside the sandbox without a prompt (modify): `git` (minus the above), `gh pr create/view/list/diff/
-checks/status`, `gh issue view/list`, `gh repo view`, dependency installs (`npm ci`, `npm install`, `pnpm install`,
-`yarn install`, `bun install`), plus `RELAY_BRIDGE_EXTRA_ALLOW`. In read-only runs only the `gh` reading commands
-(`gh pr view/list/diff/checks`, `gh issue view/list`, `gh repo view`) may leave the sandbox — a broad list would let a
-command such as `cat` read `~/.ssh` outside it. Everything else runs inside the sandbox
-(`toolPermission: proceed-in-sandbox`), where a write to a read-only repository simply fails.
+Depending on the task: `git push`, `gh pr create` and `gh pr edit` are denied unless `push` / `open_pull_request` are
+set; `git commit` is denied when `commit: false`.
 
-A command that needs an approval nobody can give in headless mode is denied by the CLI, and Antigravity CLI 1.5.15
-then ends the agent's turn without an answer. The allow rules match plain command lines only: a command that leaves
-the sandbox with `$(...)`, backticks or a heredoc in it is denied, so the brief tells agents to pass long text as a
-file (`gh pr create --body-file`). Relay Bridge detects this, resumes the same conversation and tells the
-agent the command was denied and to finish without it (at most twice; then the task fails with the denied commands
-in its error).
+Allowed to run outside the sandbox without a prompt (modify): `git` (minus the above), `gh pr create/status`, the
+network reads (`gh pr view/list/diff/checks`, `gh issue view/list`, `gh repo view/list`, `npm view`, `pnpm view`),
+dependency installs (`npm ci`, `npm install`, `pnpm install`, `yarn install`, `bun install`), `gh pr edit` when the
+task may open a pull request, plus `RELAY_BRIDGE_EXTRA_ALLOW`. In read-only runs only the network reads may leave the
+sandbox — a broad list would let a command such as `cat` read `~/.ssh` outside it. Everything else, the project's
+checks, tests and builds included, runs inside the sandbox (`toolPermission: proceed-in-sandbox`), where a write to a
+read-only repository simply fails.
+
+Why the additions are safe:
+
+- `npm view`, `pnpm view`, `gh repo list` only read a registry or GitHub; they run no package scripts and write
+  nothing local.
+- `gh pr edit` is meant for the task's own pull request: without a selector it edits the pull request of the current
+  branch. Deny rules refuse a selector as the first argument (a number, a URL or a branch), a number or URL anywhere,
+  and any change of the base, the reviewers or the assignees. A branch name placed after the flags cannot be told
+  apart from a flag's value in the CLI's word syntax, so that form is only ruled out by the brief; what it could reach
+  is the title, description and labels of another pull request, which GitHub shows the edit history of.
+- Still denied: `gh api` (it can write anything the token can, and a GraphQL mutation can hide in a query file),
+  `gh auth`, and merging, closing or reviewing pull requests.
+
+How the CLI (1.5.19, verified with probe runs) applies these rules to a command line outside the sandbox: it passes
+only when every command in it is allowed (`git status && git log` passes, `git status && ls` does not); a redirection
+(`git log > file`), `$(...)`, backticks, a heredoc or an unquoted or backslash-escaped `(`, `)`, `[`, `]` make it need
+an approval. Single-quoted paths pass. A prefix rule therefore never lets a redirection write outside the sandbox.
+
+A command that needs an approval nobody can give in headless mode is denied by the CLI, which then ends the agent's
+turn without an answer (a command a deny rule matches is refused too, but the agent keeps its turn). The brief tells
+agents to run helpers such as `echo` or `ls` separately, to single-quote paths with special characters, to pass long
+text as a file (`gh pr create --body-file`) and never to ask to leave the sandbox for checks or builds. When a turn
+still ends that way, Relay Bridge detects it, resumes the same conversation and tells the agent the command was denied
+and to finish without it (at most twice; then the task fails with the denied commands in its error). Only the tool
+error the CLI's permission check writes counts as a denial; "permission denied" in a command's output (the OS, a test,
+a docker socket) does not.
 
 ### 5. Processes
 
@@ -108,7 +140,9 @@ before the run.
 - That the agent's changes are correct, secure or what you wanted — review the diff; that is the orchestrator's job.
 - That a command on the allow list cannot be misused. `git` is broadly allowed outside the sandbox for modifying runs
   (commits in a worktree must write the repository's shared `.git`); the deny list covers the destructive forms, but
-  a creative command line may slip past a prefix rule. Pushes are confined to what the deny rules recognise.
+  a creative command line may slip past a prefix rule. Pushes are confined to what the deny rules recognise: a
+  destructive argument placed after the twelfth argument position is out of their reach. Branch protection on the
+  remote (rulesets) is the layer that holds there.
 - Protection against other software on your machine or a compromised account.
 - The guarantees of the Antigravity sandbox itself on platforms where it is unavailable (then `--sandbox` has no
   effect; `npm run doctor` and the Antigravity docs tell you whether it is).

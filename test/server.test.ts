@@ -1,9 +1,11 @@
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer } from "../src/server.js";
-import { cleanupAll, harness, makeRepo } from "./helpers.js";
+import { cleanupAll, harness, makeRepo, tempDir } from "./helpers.js";
 
 afterEach(cleanupAll);
 
@@ -44,27 +46,48 @@ describe("MCP server", () => {
     expect(delegate?.inputSchema.required).toEqual(
       expect.arrayContaining(["task", "working_directory", "execution_mode"]),
     );
-    expect(client.getInstructions()).toMatch(/"hydrogen".*"neon" \(default\).*"carbon"/);
+    expect(client.getInstructions()).toMatch(
+      /Orchestrator.*"neon" by default.*"carbon".*"opus".*"hydrogen" by default.*"sonnet"/,
+    );
+    expect(client.getInstructions()).toMatch(/"executor": "none" runs one model alone/);
+    expect(delegate?.inputSchema.properties).toHaveProperty("executor");
+    expect(delegate?.inputSchema.properties).toHaveProperty("executor_effort");
     expect(client.getInstructions()).not.toMatch(/argon/);
   });
 
-  it("lists hydrogen, neon and carbon with their real ids and efforts", async () => {
+  it("lists every alias with its roles, real ids and efforts, and the Orchestrator", async () => {
     const { client } = await connect();
     const { body } = await call(client, "list_available_models");
     const models = body.providers[0].models as {
       alias: string;
+      roles: string[];
+      vendor: string;
       available: boolean;
       efforts: string[];
       variants: { model_id: string }[];
     }[];
-    expect(models.map((m) => [m.alias, m.available, m.efforts])).toEqual([
-      ["hydrogen", true, ["low", "medium", "high", "xhigh"]],
-      ["neon", true, ["low", "medium", "high", "xhigh"]],
-      ["carbon", true, ["low", "medium", "high"]],
+    expect(models.map((m) => [m.alias, m.roles, m.vendor, m.available, m.efforts])).toEqual([
+      ["hydrogen", ["single", "executor"], "Gemini", true, ["low", "medium", "high", "xhigh"]],
+      ["neon", ["single", "planner", "executor"], "Gemini", true, ["low", "medium", "high", "xhigh"]],
+      ["carbon", ["single", "planner"], "Gemini", true, ["low", "medium", "high"]],
+      ["opus", ["planner"], "Claude", true, ["low", "medium", "high"]],
+      ["sonnet", ["executor"], "Claude", true, ["low", "medium", "high"]],
     ]);
     expect(models[1]?.variants.map((v) => v.model_id)).toContain("gemini-4-neon-xhigh");
     expect(models.flatMap((m) => m.variants.map((v) => v.model_id)).some((id) => id.includes("argon"))).toBe(false);
-    expect(Object.keys(body.guidance as object)).toEqual(["hydrogen", "neon", "carbon"]);
+    expect(body.providers[0].orchestrator).toMatchObject({
+      available: true,
+      variants: [{ label: "Orchestrator (Neon)" }, { label: "Orchestrator (Carbon)" }],
+      default: { model: "neon", executor: "hydrogen", executor_effort: "high" },
+    });
+    expect(Object.keys(body.guidance as object)).toEqual([
+      "hydrogen",
+      "neon",
+      "carbon",
+      "opus",
+      "sonnet",
+      "orchestrator",
+    ]);
     expect(body.providers[0].other_models_on_account_not_used).toBeGreaterThan(0);
   });
 
@@ -94,6 +117,12 @@ describe("MCP server", () => {
     expect(result.body.verified.new_commits_in_this_run).toBe(1);
     expect(result.body.verified.report_mismatches).toEqual([]);
     expect(result.body.log_tail).toHaveLength(3);
+    expect(result.body.outcome.usage).toMatchObject({ inputTokens: 1200, cacheReadTokens: 3000 });
+    expect(result.body.outcome.quota_used).toEqual({
+      pool: "Gemini Models",
+      weekly_limit_pct: 0,
+      shared_with_tasks: 0,
+    });
 
     const listed = await call(client, "list_agent_tasks", { status: ["completed"] });
     expect((listed.body.tasks as { task_id: string }[]).map((t) => t.task_id)).toContain(id);
@@ -133,17 +162,24 @@ describe("MCP server", () => {
     });
     expect(relative.body.error).toBe("INVALID_INPUT");
 
-    const quota = await call(client, "delegate_task", {
-      task: "Trigger a quota exhaustion failure. [[fake:fail]]",
-      working_directory: makeRepo(),
-      execution_mode: "read_only",
-    });
-    const quotaStatus = await call(client, "check_agent_status", { task_id: quota.body.task_id, wait_seconds: 20 });
-    expect(quotaStatus.body.status).toBe("failed");
-    expect(quotaStatus.body.error_code).toBe("QUOTA_EXHAUSTED");
-    expect(quotaStatus.body.next).toMatch(/Quota or rate limit was exhausted/);
-    const quotaResult = await call(client, "get_agent_result", { task_id: quota.body.task_id });
-    expect(quotaResult.body.outcome.error_code).toBe("QUOTA_EXHAUSTED");
+    // A task whose quota pool is empty waits, and its status says why and what to do
+    const quotaFile = path.join(tempDir(), "gemini-weekly");
+    writeFileSync(quotaFile, "0");
+    process.env.FAKE_AGY_QUOTA_FILE = quotaFile;
+    try {
+      const quota = await call(client, "delegate_task", {
+        task: "A task that has to wait for quota.",
+        working_directory: makeRepo(),
+        execution_mode: "read_only",
+      });
+      const quotaStatus = await call(client, "check_agent_status", { task_id: quota.body.task_id });
+      expect(quotaStatus.body.status).toBe("queued");
+      expect(quotaStatus.body.waiting_for).toMatchObject({ reason: "quota", pool: "Gemini Models" });
+      expect(quotaStatus.body.next).toMatch(/Waiting for the Gemini Models quota/);
+      await call(client, "cancel_agent_task", { task_id: quota.body.task_id });
+    } finally {
+      delete process.env.FAKE_AGY_QUOTA_FILE;
+    }
   });
 
   it("no longer accepts the retired argon alias", async () => {
