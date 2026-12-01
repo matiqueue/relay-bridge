@@ -44,28 +44,48 @@ describe("MCP server", () => {
     expect(delegate?.inputSchema.required).toEqual(
       expect.arrayContaining(["task", "working_directory", "execution_mode"]),
     );
-    expect(client.getInstructions()).toMatch(/"hydrogen".*"neon" \(default\).*"carbon"/);
+    expect(client.getInstructions()).toMatch(
+      /Orchestrator.*"neon" by default.*"carbon".*"opus".*"hydrogen" by default.*"sonnet"/,
+    );
+    expect(client.getInstructions()).toMatch(/"executor": "none" runs one model alone/);
+    expect(delegate?.inputSchema.properties).toHaveProperty("executor");
+    expect(delegate?.inputSchema.properties).toHaveProperty("executor_effort");
     expect(client.getInstructions()).not.toMatch(/argon/);
   });
 
-  it("lists hydrogen, neon and carbon with their real ids and efforts", async () => {
+  it("lists every alias with its roles, real ids and efforts, and the Orchestrator", async () => {
     const { client } = await connect();
     const { body } = await call(client, "list_available_models");
     const models = body.providers[0].models as {
       alias: string;
+      roles: string[];
       vendor: string;
       available: boolean;
       efforts: string[];
       variants: { model_id: string }[];
     }[];
-    expect(models.map((m) => [m.alias, m.vendor, m.available, m.efforts])).toEqual([
-      ["hydrogen", "Gemini", true, ["low", "medium", "high", "xhigh"]],
-      ["neon", "Gemini", true, ["low", "medium", "high", "xhigh"]],
-      ["carbon", "Gemini", true, ["low", "medium", "high"]],
+    expect(models.map((m) => [m.alias, m.roles, m.vendor, m.available, m.efforts])).toEqual([
+      ["hydrogen", ["single", "executor"], "Gemini", true, ["low", "medium", "high", "xhigh"]],
+      ["neon", ["single", "planner", "executor"], "Gemini", true, ["low", "medium", "high", "xhigh"]],
+      ["carbon", ["single", "planner"], "Gemini", true, ["low", "medium", "high"]],
+      ["opus", ["planner"], "Claude", true, ["low", "medium", "high"]],
+      ["sonnet", ["executor"], "Claude", true, ["low", "medium", "high"]],
     ]);
     expect(models[1]?.variants.map((v) => v.model_id)).toContain("gemini-4-neon-xhigh");
     expect(models.flatMap((m) => m.variants.map((v) => v.model_id)).some((id) => id.includes("argon"))).toBe(false);
-    expect(Object.keys(body.guidance as object)).toEqual(["hydrogen", "neon", "carbon"]);
+    expect(body.providers[0].orchestrator).toMatchObject({
+      available: true,
+      variants: [{ label: "Orchestrator (Neon)" }, { label: "Orchestrator (Carbon)" }],
+      default: { model: "neon", executor: "hydrogen", executor_effort: "high" },
+    });
+    expect(Object.keys(body.guidance as object)).toEqual([
+      "hydrogen",
+      "neon",
+      "carbon",
+      "opus",
+      "sonnet",
+      "orchestrator",
+    ]);
     expect(body.providers[0].other_models_on_account_not_used).toBeGreaterThan(0);
   });
 

@@ -2,6 +2,7 @@
 import { accessSync, constants, mkdirSync } from "node:fs";
 import { createApp } from "../app.js";
 import { toRelayError } from "../errors.js";
+import { playsRole } from "../providers/types.js";
 import { runCommand } from "../util/process.js";
 import { VERSION } from "../version.js";
 
@@ -51,15 +52,26 @@ async function main(): Promise<number> {
       const description = await provider.describe({ refresh: true });
       line(true, provider.displayName, `CLI ${description.cliVersion ?? "(version unknown)"}, signed in`);
       for (const alias of Object.values(description.aliases)) {
+        const roles = (["single", "planner", "executor"] as const).filter((role) => playsRole(alias.alias, role));
         line(
           alias.available,
-          `  ${alias.alias}`,
+          `  ${alias.alias} (${roles.join(", ")})`,
           alias.available
             ? `${alias.family ?? ""} — efforts: ${alias.efforts.join(", ")} (${alias.variants.map((v) => v.modelId).join(", ")})${alias.note ? ` — ${alias.note}` : ""}`
             : (alias.note ?? "unavailable"),
         );
-        if (!alias.available) failures++;
+        // A missing Orchestrator-only role (opus, sonnet) narrows the choice; a missing single model is a failure
+        if (!alias.available && playsRole(alias.alias, "single")) failures++;
       }
+      const orchestrator = description.orchestrator;
+      line(
+        orchestrator.available,
+        "  orchestrator",
+        orchestrator.available
+          ? `${orchestrator.variants.map((v) => v.label).join(", ")} — default: planner neon, executor hydrogen`
+          : (orchestrator.note ?? "unavailable"),
+      );
+      if (!orchestrator.available) failures++;
     } catch (error) {
       const relay = toRelayError(error);
       line(false, provider.displayName, `${relay.code}: ${relay.message}`);

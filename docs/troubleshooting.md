@@ -6,8 +6,8 @@ Start with:
 npm run doctor
 ```
 
-It checks Node, git, gh, the data directory, the Antigravity CLI, its sign-in, and Hydrogen, Neon and Carbon with
-their effort levels — the same way the MCP server sees them.
+It checks Node, git, gh, the data directory, the Antigravity CLI, its sign-in, every model alias with its roles and
+effort levels, and the Orchestrator — the same way the MCP server sees them.
 
 ## The server does not show up in Claude Code
 
@@ -25,17 +25,21 @@ their effort levels — the same way the MCP server sees them.
 - `agy` is not on the `PATH` the server gets from Claude Code: set `RELAY_BRIDGE_AGY_PATH` to its absolute path
   (`which agy`).
 
-## `MODEL_UNAVAILABLE` / `EFFORT_UNSUPPORTED` / `QUOTA_EXHAUSTED`
+## `MODEL_UNAVAILABLE` / `EFFORT_UNSUPPORTED` / `INVALID_INPUT` / `QUOTA_EXHAUSTED`
 
-- `list_available_models` (or `agy models`) shows what the account has. Hydrogen, Neon and Carbon need a plan that
-  includes them (Google AI Pro or Ultra at the time of writing; Pro trials may not include every model). When all three
-  are listed, each alias runs strictly on its own model. If an alias is missing from the account (for example, only
-  `hydrogen` is available), Relay Bridge falls back to an available alias and records a warning; `MODEL_UNAVAILABLE`
-  only happens when none of the three exist or when revising a retired `argon` task without naming a new model.
+- `list_available_models` (or `agy models`) shows what the account has. The models and the Orchestrator need a plan
+  that includes them (Google AI Pro or Ultra at the time of writing; Pro trials may not include every model). A single
+  model that is missing from the account (for example, only `hydrogen` is available) falls back to another Gemini single
+  model, with a warning on the task. Orchestrator roles never fall back: a missing planner or executor, or an account
+  without the Orchestrator, is `MODEL_UNAVAILABLE`; run a single model with `executor: "none"` instead.
+- `INVALID_INPUT` for a model choice means a role the alias cannot play: `opus` only plans (give it an executor),
+  `hydrogen` cannot plan (use it alone or as the executor), `carbon` cannot execute.
+- `MODEL_UNAVAILABLE` also comes from revising a retired `argon` task without naming a new model.
 - `QUOTA_EXHAUSTED` (and `error_code: "QUOTA_EXHAUSTED"` in task status/result) means the Antigravity CLI hit a quota or
   rate limit. Wait for quota to reset, lower concurrency or effort, or retry on another available model (e.g.
   `hydrogen`) with `request_task_revision`.
-- Effort levels differ per model: Carbon has no `xhigh` on current accounts. The error lists the supported levels.
+- Effort levels differ per model: Carbon, Opus and Sonnet have no `xhigh` on current accounts. `effort` is checked
+  against the planner (or single model), `executor_effort` against the executor; the error lists the supported levels.
 - `argon` is retired. `delegate_task` rejects it; revising a task that ran on Argon fails with `MODEL_UNAVAILABLE`
   until you pass `model` (usually `carbon`, which took over Argon's role).
 - After a plan change, `list_available_models` with `refresh: true` re-reads the account.

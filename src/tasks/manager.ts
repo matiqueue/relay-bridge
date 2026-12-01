@@ -19,26 +19,31 @@ import { compactEventLine } from "../providers/antigravity/events.js";
 import { buildPolicy } from "../providers/antigravity/policy.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import {
-  isModelAlias,
-  MODEL_ALIASES,
+  isExecutorAlias,
+  isTaskModelAlias,
+  NO_EXECUTOR,
   RETIRED_MODEL_ALIASES,
+  TASK_MODEL_ALIASES,
   type AgentProvider,
   type Effort,
   type ExecutionMode,
-  type ModelAlias,
   type ProviderEvent,
+  type ResolvedRun,
+  type TaskModelAlias,
 } from "../providers/types.js";
 import { buildBrief, type BriefInput } from "../prompt/brief.js";
 import { parseReport, REPORT_JSON_SCHEMA } from "../prompt/report.js";
 import { slugify, validateBranchName, validateDirectory } from "../security/paths.js";
 import { redact, redactDeep, truncate } from "../security/redact.js";
 import { isProcessAlive, processCommandLine, signalProcessGroup } from "../util/process.js";
+import { chooseModels, type ExecutorRequest } from "./choice.js";
 import { addUsage, poolOf, sameUsage } from "./cost.js";
 import { newTaskId, type TaskStore } from "./store.js";
 import {
   emptyProgress,
   isFinished,
   type TaskGit,
+  type TaskOrchestrator,
   type TaskOutcome,
   type TaskQuota,
   type TaskRecord,
@@ -48,8 +53,12 @@ import { snapshot, verifyGit, verifyReadOnly } from "./verify.js";
 
 export interface DelegateRequest {
   readonly provider: string;
-  readonly model: ModelAlias;
+  /** The single model, or the Orchestrator's planner. */
+  readonly model: TaskModelAlias;
   readonly effort: Effort;
+  /** The Orchestrator's executor; `"none"` runs `model` alone; undefined takes the default for `model`. */
+  readonly executor?: ExecutorRequest;
+  readonly executorEffort?: Effort | undefined;
   readonly task: string;
   readonly title: string | undefined;
   readonly workingDirectory: string;
@@ -68,8 +77,10 @@ export interface DelegateRequest {
 export interface RevisionRequest {
   readonly taskId: string;
   readonly instructions: string;
-  readonly model: ModelAlias | undefined;
+  readonly model: TaskModelAlias | undefined;
   readonly effort: Effort | undefined;
+  readonly executor?: ExecutorRequest;
+  readonly executorEffort?: Effort | undefined;
   readonly continueConversation: boolean;
   readonly push: boolean | undefined;
   readonly openPullRequest: boolean | undefined;
@@ -123,15 +134,48 @@ function nowIso(): string {
  * The alias a revision keeps when it names none. A task recorded on an alias that has since been retired (argon) is
  * not moved to another model silently: the orchestrator has to choose one.
  */
-function revisionAlias(parent: TaskRecord): ModelAlias {
+function revisionAlias(parent: TaskRecord): TaskModelAlias {
   const alias: string = parent.model.alias;
-  if (isModelAlias(alias)) return alias;
+  if (isTaskModelAlias(alias)) return alias;
   const successor = RETIRED_MODEL_ALIASES[alias];
   throw new RelayError(
     "MODEL_UNAVAILABLE",
-    `Task ${parent.id} ran on "${alias}", which Relay Bridge no longer uses. Pass model for the revision (${MODEL_ALIASES.join(", ")})${successor ? `; "${successor}" took over its role` : ""}. Relay Bridge does not choose another model for you.`,
-    { alias, available: [...MODEL_ALIASES], successor },
+    `Task ${parent.id} ran on "${alias}", which Relay Bridge no longer uses. Pass model for the revision (${TASK_MODEL_ALIASES.join(", ")})${successor ? `; "${successor}" took over its role` : ""}. Relay Bridge does not choose another model for you.`,
+    { alias, available: [...TASK_MODEL_ALIASES], successor },
   );
+}
+
+/** A revision keeps its parent's executor, or its parent's single model. */
+function parentExecutor(parent: TaskRecord): ExecutorRequest {
+  const alias = parent.orchestrator?.executor.alias;
+  return alias && isExecutorAlias(alias) ? alias : NO_EXECUTOR;
+}
+
+/** The roles a record runs, as the provider takes them. */
+function runOf(record: TaskRecord): ResolvedRun {
+  const model = {
+    alias: record.model.alias,
+    modelId: record.model.id,
+    label: record.model.label,
+    effort: record.effort,
+  };
+  const o = record.orchestrator;
+  if (!o) return { model, executor: undefined, orchestrator: undefined };
+  return {
+    model,
+    executor: { alias: o.executor.alias, modelId: o.executor.id, label: o.executor.label, effort: o.executor.effort },
+    orchestrator: { modelId: o.id, label: o.label },
+  };
+}
+
+function taskOrchestrator(run: ResolvedRun): TaskOrchestrator | undefined {
+  if (!run.executor || !run.orchestrator) return undefined;
+  const { executor, orchestrator } = run;
+  return {
+    id: orchestrator.modelId,
+    label: orchestrator.label,
+    executor: { alias: executor.alias, id: executor.modelId, label: executor.label, effort: executor.effort },
+  };
 }
 
 function titleOf(task: string, title: string | undefined): string {
@@ -206,7 +250,10 @@ export class TaskManager {
     const referenceDirectories = request.referenceDirectories.map((dir) =>
       validateDirectory(dir, "reference_directory", this.config),
     );
-    const model = await provider.resolveModel(request.model, request.effort);
+    const run = await provider.resolveRun(
+      chooseModels(request.model, request.effort, request.executor, request.executorEffort),
+    );
+    const model = run.model;
     const repo = await repoInfo(workingDirectory);
 
     const id = newTaskId();
@@ -316,6 +363,7 @@ export class TaskManager {
       provider: provider.id,
       model: { alias: model.alias, id: model.modelId, label: model.label },
       effort: model.effort,
+      orchestrator: taskOrchestrator(run),
       title: titleOf(request.task, request.title),
       task: request.task,
       mode: request.mode,
@@ -377,7 +425,16 @@ export class TaskManager {
     if (request.instructions.trim().length < 10)
       throw new RelayError("INVALID_INPUT", "Describe the requested changes.");
     const provider = this.providers.get(parent.provider);
-    const model = await provider.resolveModel(request.model ?? revisionAlias(parent), request.effort ?? parent.effort);
+    const run = await provider.resolveRun(
+      chooseModels(
+        request.model ?? revisionAlias(parent),
+        request.effort ?? parent.effort,
+        // A new model takes its own default executor unless one is named; otherwise the parent's pair stays
+        request.executor ?? (request.model ? undefined : parentExecutor(parent)),
+        request.executorEffort ?? parent.orchestrator?.executor.effort,
+      ),
+    );
+    const model = run.model;
     const id = newTaskId();
     const paths = this.store.paths(id);
 
@@ -423,6 +480,7 @@ export class TaskManager {
       id,
       model: { alias: model.alias, id: model.modelId, label: model.label },
       effort: model.effort,
+      orchestrator: taskOrchestrator(run),
       workspace,
       git,
       timeoutMinutes: this.timeout(request.timeoutMinutes ?? parent.timeoutMinutes),
@@ -554,18 +612,13 @@ export class TaskManager {
     });
     try {
       // The pool's quota before the first run (continuations and restarts keep it); never delays a failure
-      const quotaAtStart = record.quota ? undefined : poolOf(await provider.readQuota(), record.model.alias);
+      const quotaAtStart = record.quota ? undefined : poolOf(await provider.readQuota(), record);
       const handle = await provider.start({
         taskId: id,
         workspace: record.workspace,
         brief: record.nextPrompt ?? (await readFile(paths.brief, "utf8")).trimEnd(),
         reportSchemaPath: paths.schema,
-        model: {
-          alias: record.model.alias,
-          modelId: record.model.id,
-          label: record.model.label,
-          effort: record.effort,
-        },
+        run: runOf(record),
         mode: record.mode,
         policy,
         timeoutMinutes: record.timeoutMinutes,
@@ -864,11 +917,12 @@ export class TaskManager {
    */
   private async quotaAtFinish(record: TaskRecord, provider: AgentProvider): Promise<TaskQuota | undefined> {
     if (!record.quota) return undefined;
-    const pool = poolOf(await provider.readQuota(), record.model.alias);
+    const snapshot = await provider.readQuota();
+    const pool = poolOf(snapshot, record);
     const since = Date.parse(record.quota.since);
     const now = Date.now();
     const others = (await this.store.list()).filter((task) => {
-      if (task.id === record.id || !task.startedAt || !pool?.aliases.includes(task.model.alias)) return false;
+      if (task.id === record.id || !task.startedAt || !pool || poolOf(snapshot, task)?.name !== pool.name) return false;
       const start = Date.parse(task.startedAt);
       const end = task.finishedAt ? Date.parse(task.finishedAt) : now;
       return start < now && end > since;

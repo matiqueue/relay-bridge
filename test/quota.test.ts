@@ -59,6 +59,16 @@ describe("parseUsage", () => {
     expect(snapshot?.pools).toEqual([
       {
         name: "Gemini Models",
+        models: [
+          "Gemini 4 Neon",
+          "Gemini 4 Carbon",
+          "Gemini 4 Argon",
+          "Gemini 4 Hydrogen",
+          "Orchestrator (Neon)",
+          "Orchestrator (Carbon)",
+          "Orchestrator (Argon)",
+          "Gemini 3.8 Flash",
+        ],
         aliases: ["hydrogen", "neon"],
         windows: [
           { window: "weekly", remainingFraction: 0, resetsAt: "2026-12-03T08:04:12Z", disabled: false },
@@ -67,6 +77,7 @@ describe("parseUsage", () => {
       },
       {
         name: "Claude and GPT models",
+        models: ["Claude Opus 5.5", "Claude Sonnet 5.5", "GPT-OSS 120B"],
         aliases: [],
         windows: [
           { window: "weekly", remainingFraction: 1, resetsAt: undefined, disabled: false },

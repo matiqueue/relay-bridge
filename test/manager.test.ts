@@ -23,6 +23,17 @@ import {
 
 afterEach(cleanupAll);
 
+/** The arguments of the first run the fake CLI recorded. */
+function firstRunArgs(recordDir: string): string[] {
+  const file = readdirSync(recordDir).sort()[0];
+  return file ? (JSON.parse(readFileSync(path.join(recordDir, file), "utf8")) as { args: string[] }).args : [];
+}
+
+/** The settings file a run was started with. */
+function settingsOf(args: readonly string[]): Record<string, unknown> {
+  return JSON.parse(readFileSync(args[args.indexOf("--settings") + 1] ?? "", "utf8")) as Record<string, unknown>;
+}
+
 async function codeOf(run: () => Promise<unknown>): Promise<string | undefined> {
   try {
     await run();
@@ -210,12 +221,18 @@ describe("models", () => {
     process.env.FAKE_AGY_ONLY_HYDROGEN = "1";
     try {
       const task = await onlyHydrogen.manager.delegate(
-        request({ workingDirectory: repo, model: "neon", effort: "high" }),
+        request({ workingDirectory: repo, model: "neon", effort: "high", executor: "none" }),
       );
       expect(task.model.alias).toBe("hydrogen");
       expect(task.model.id).toBe("gemini-4-hydrogen-high");
       expect(task.warnings.join(" ")).toMatch(/unavailable.*using "hydrogen"/i);
       expect((await onlyHydrogen.manager.waitFor(task.id, 20)).status).toBe("completed");
+      // Orchestrator roles never fall back: without Neon there is no default planner
+      expect(
+        await codeOf(() =>
+          onlyHydrogen.manager.delegate(request({ workingDirectory: repo, model: "neon", effort: "high" })),
+        ),
+      ).toBe("MODEL_UNAVAILABLE");
     } finally {
       delete process.env.FAKE_AGY_ONLY_HYDROGEN;
     }
@@ -224,7 +241,7 @@ describe("models", () => {
     process.env.FAKE_AGY_NO_CARBON = "1";
     try {
       const task = await noCarbon.manager.delegate(
-        request({ workingDirectory: repo, model: "carbon", effort: "high" }),
+        request({ workingDirectory: repo, model: "carbon", effort: "high", executor: "none" }),
       );
       expect(task.model.alias).toBe("neon");
       expect(task.model.id).toBe("gemini-4-neon-high");
@@ -232,6 +249,103 @@ describe("models", () => {
       expect((await noCarbon.manager.waitFor(task.id, 20)).status).toBe("completed");
     } finally {
       delete process.env.FAKE_AGY_NO_CARBON;
+    }
+  });
+
+  it("runs the Orchestrator by default: Neon plans, Hydrogen executes", async () => {
+    const record = tempDir();
+    process.env.FAKE_AGY_RECORD_DIR = record;
+    try {
+      const { manager } = await harness();
+      const task = await manager.delegate(request({ workingDirectory: makeRepo() }));
+      expect(task.model).toMatchObject({ alias: "neon", id: "gemini-4-neon-medium" });
+      expect(task.orchestrator).toEqual({
+        id: "gemini-pro-orchestrator-neon",
+        label: "Orchestrator (Neon)",
+        executor: {
+          alias: "hydrogen",
+          id: "gemini-4-hydrogen-high",
+          label: "Gemini 4 Hydrogen (High)",
+          effort: "high",
+        },
+      });
+      expect((await manager.waitFor(task.id, 20)).status).toBe("completed");
+      const args = firstRunArgs(record);
+      expect(args[args.indexOf("--model") + 1]).toBe("gemini-pro-orchestrator-neon");
+      expect(settingsOf(args)).toMatchObject({
+        orchestrator: { planner: "Gemini 4 Neon (Medium)", executor: "Gemini 4 Hydrogen (High)" },
+      });
+    } finally {
+      delete process.env.FAKE_AGY_RECORD_DIR;
+    }
+  });
+
+  it("starts the planner's own variant, or Neon's for a planner without one (Opus)", async () => {
+    const { manager } = await harness();
+    const repo = makeRepo();
+    const carbon = await manager.delegate(
+      request({ workingDirectory: repo, model: "carbon", effort: "high", executor: "neon", executorEffort: "medium" }),
+    );
+    expect(carbon.orchestrator).toMatchObject({
+      id: "gemini-pro-orchestrator",
+      executor: { alias: "neon", label: "Gemini 4 Neon (Medium)" },
+    });
+    expect(carbon.model.label).toBe("Gemini 4 Carbon (High)");
+    const opus = await manager.delegate(
+      request({
+        workingDirectory: makeRepo(),
+        model: "opus",
+        effort: "high",
+        executor: "sonnet",
+        executorEffort: "medium",
+      }),
+    );
+    expect(opus.model).toMatchObject({ alias: "opus", label: "Claude Opus 5.5 (High)" });
+    expect(opus.orchestrator).toMatchObject({
+      id: "gemini-pro-orchestrator-neon",
+      executor: { alias: "sonnet", label: "Claude Sonnet 5.5 (Medium)" },
+    });
+    await manager.waitFor(carbon.id, 20);
+    await manager.waitFor(opus.id, 20);
+  });
+
+  it("refuses roles a model cannot play and roles the account lacks", async () => {
+    const repo = makeRepo();
+    const { manager } = await harness();
+    expect(
+      await codeOf(() => manager.delegate(request({ workingDirectory: repo, model: "opus", executor: "none" }))),
+    ).toBe("INVALID_INPUT");
+    expect(
+      await codeOf(() => manager.delegate(request({ workingDirectory: repo, model: "hydrogen", executor: "neon" }))),
+    ).toBe("INVALID_INPUT");
+    expect(
+      await codeOf(() =>
+        manager.delegate(request({ workingDirectory: repo, executor: "sonnet", executorEffort: "xhigh" })),
+      ),
+    ).toBe("EFFORT_UNSUPPORTED");
+    const hydrogenAlone = await manager.delegate(request({ workingDirectory: repo, model: "hydrogen" }));
+    expect(hydrogenAlone.orchestrator).toBeUndefined();
+    await manager.waitFor(hydrogenAlone.id, 20);
+
+    const noOrchestrator = await harness(testConfig());
+    process.env.FAKE_AGY_NO_ORCHESTRATOR = "1";
+    try {
+      expect(await codeOf(() => noOrchestrator.manager.delegate(request({ workingDirectory: repo })))).toBe(
+        "MODEL_UNAVAILABLE",
+      );
+    } finally {
+      delete process.env.FAKE_AGY_NO_ORCHESTRATOR;
+    }
+    const noClaude = await harness(testConfig());
+    process.env.FAKE_AGY_NO_CLAUDE = "1";
+    try {
+      expect(
+        await codeOf(() =>
+          noClaude.manager.delegate(request({ workingDirectory: repo, model: "opus", effort: "high" })),
+        ),
+      ).toBe("MODEL_UNAVAILABLE");
+    } finally {
+      delete process.env.FAKE_AGY_NO_CLAUDE;
     }
   });
 
@@ -250,8 +364,11 @@ describe("models", () => {
     process.env.FAKE_AGY_RECORD_DIR = record;
     try {
       const { manager } = await harness();
-      const task = await manager.delegate(request({ workingDirectory: makeRepo(), model: "carbon", effort: "high" }));
+      const task = await manager.delegate(
+        request({ workingDirectory: makeRepo(), model: "carbon", effort: "high", executor: "none" }),
+      );
       await manager.waitFor(task.id, 20);
+      expect(task.orchestrator).toBeUndefined();
       const runs = readdirSync(record).map(
         (f) => JSON.parse(readFileSync(path.join(record, f), "utf8")) as { args: string[]; env: { claude: string[] } },
       );
@@ -269,6 +386,7 @@ describe("models", () => {
       );
       expect(args[args.indexOf("--print-timeout") + 1]).toBe("60m");
       expect(runs[0]?.env.claude).toEqual([]);
+      expect(settingsOf(args)).not.toHaveProperty("orchestrator");
     } finally {
       delete process.env.FAKE_AGY_RECORD_DIR;
     }
@@ -610,7 +728,11 @@ describe("revisions and clean-up", () => {
       const args = (JSON.parse(readFileSync(path.join(record, readdirSync(record)[0]!), "utf8")) as { args: string[] })
         .args;
       expect(args[args.indexOf("--conversation") + 1]).toBe(first.conversationId);
-      expect(args[args.indexOf("--model") + 1]).toBe("gemini-4-neon-high");
+      // The revision keeps the parent's pair; only the planner's effort changed
+      expect(args[args.indexOf("--model") + 1]).toBe("gemini-pro-orchestrator-neon");
+      expect(settingsOf(args)).toMatchObject({
+        orchestrator: { planner: "Gemini 4 Neon (High)", executor: "Gemini 4 Hydrogen (High)" },
+      });
     } finally {
       delete process.env.FAKE_AGY_RECORD_DIR;
     }

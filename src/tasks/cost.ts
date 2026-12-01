@@ -1,4 +1,4 @@
-import type { ModelAlias, QuotaPool, QuotaSnapshot, TokenUsage } from "../providers/types.js";
+import type { QuotaPool, QuotaSnapshot, TokenUsage } from "../providers/types.js";
 import type { TaskQuota, TaskRecord } from "./types.js";
 
 /**
@@ -49,8 +49,14 @@ export function ownUsage(record: TaskRecord, parent: TaskRecord | undefined): To
 }
 
 /** The pool an alias draws on in a snapshot. */
-export function poolOf(snapshot: QuotaSnapshot | undefined, alias: ModelAlias): QuotaPool | undefined {
-  return snapshot?.pools.find((pool) => pool.aliases.includes(alias));
+export function poolOf(
+  snapshot: QuotaSnapshot | undefined,
+  task: Pick<TaskRecord, "model" | "orchestrator">,
+): QuotaPool | undefined {
+  // An Orchestrator run draws on the pool that lists its variant, whatever its planner and executor (Claude included)
+  const orchestrator = task.orchestrator?.label;
+  if (orchestrator) return snapshot?.pools.find((pool) => pool.models.includes(orchestrator));
+  return snapshot?.pools.find((pool) => pool.aliases.includes(task.model.alias));
 }
 
 /**

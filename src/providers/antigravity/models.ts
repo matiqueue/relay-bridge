@@ -1,5 +1,18 @@
-import { EFFORTS, type AliasResolution, type Effort, type ModelAlias, type ModelVariant } from "../types.js";
-import { MODEL_CATALOG, type ModelFamily } from "./catalog.js";
+import {
+  EFFORTS,
+  type AliasResolution,
+  type Effort,
+  type ModelAlias,
+  type ModelVariant,
+  type OrchestratorResolution,
+} from "../types.js";
+import {
+  MODEL_CATALOG,
+  ORCHESTRATOR_BASE_FAMILY,
+  ORCHESTRATOR_LABEL,
+  RETIRED_PLANNER_FAMILIES,
+  type ModelFamily,
+} from "./catalog.js";
 
 /**
  * Model discovery for the Antigravity CLI. Nothing here hardcodes a model identifier or a family: `agy models` lists
@@ -7,8 +20,8 @@ import { MODEL_CATALOG, type ModelFamily } from "./catalog.js";
  * (catalog.ts), in the id or the label, whichever order the vendor writes them in: "gemini-4-neon-high" /
  * "Gemini 4 Neon (High)", "claude-sonnet-5-5-high" / "Claude Sonnet 5.5 (High)". When the account has several
  * generations of a family, the newest one is used. Orchestrator variants ("Orchestrator (Neon)", "Orchestrator
- * (Carbon)") are a different product (a planner + executor pair) and never match; neither do families without an
- * alias (Argon, Flash, GPT-OSS).
+ * (Carbon)") never match a family: they are found by `resolveOrchestrator`. Families without an alias (Argon, Flash,
+ * GPT-OSS) are never used.
  */
 export interface ListedModel {
   readonly id: string;
@@ -140,9 +153,38 @@ export function resolveAlias(models: readonly ListedModel[], alias: ModelAlias):
   };
 }
 
+/** The Orchestrator variants the account lists, retired planners left out. */
+export function resolveOrchestrator(models: readonly ListedModel[]): OrchestratorResolution {
+  const variants = models
+    .filter((m) => {
+      const family = ORCHESTRATOR_LABEL.exec(m.label)?.[1];
+      return family !== undefined && !RETIRED_PLANNER_FAMILIES.includes(family);
+    })
+    .map(({ id, label }) => ({ modelId: id, label }));
+  return {
+    available: variants.length > 0,
+    variants,
+    note: variants.length > 0 ? undefined : "The signed-in Antigravity account lists no Orchestrator (agy models).",
+  };
+}
+
+/** The variant to start for a planner: its own ("Orchestrator (Carbon)"), else Neon's, else any. */
+export function orchestratorFor(resolution: OrchestratorResolution, plannerFamily: string) {
+  const byFamily = (family: string) =>
+    resolution.variants.find((v) => ORCHESTRATOR_LABEL.exec(v.label)?.[1]?.toLowerCase() === family.toLowerCase());
+  return byFamily(plannerFamily) ?? byFamily(ORCHESTRATOR_BASE_FAMILY) ?? resolution.variants[0];
+}
+
 /** Models the account has that are neither alias, for transparency in list_available_models. */
-export function otherModels(models: readonly ListedModel[], used: readonly AliasResolution[]): string[] {
-  const usedIds = new Set(used.flatMap((r) => r.variants.map((v) => v.modelId)));
+export function otherModels(
+  models: readonly ListedModel[],
+  used: readonly AliasResolution[],
+  orchestrator?: OrchestratorResolution,
+): string[] {
+  const usedIds = new Set([
+    ...used.flatMap((r) => r.variants.map((v) => v.modelId)),
+    ...(orchestrator?.variants.map((v) => v.modelId) ?? []),
+  ]);
   return models.filter((m) => !usedIds.has(m.id)).map((m) => m.label);
 }
 

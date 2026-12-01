@@ -1,5 +1,5 @@
 import path from "node:path";
-import { EFFORTS, MODEL_ALIASES, RETIRED_MODEL_ALIASES, type Effort, type ExecutionMode } from "../providers/types.js";
+import { EFFORTS, RETIRED_MODEL_ALIASES, SINGLE_ALIASES, type Effort, type ExecutionMode } from "../providers/types.js";
 import type { TokenUsage } from "../providers/types.js";
 import { ownUsage, weeklyShareUsed } from "./cost.js";
 import { redact, truncate } from "../security/redact.js";
@@ -189,7 +189,7 @@ Time windows (default: all):
   --days <n>         Alias for <n>d
 
 Filters (combine freely, comma-separated values supported):
-  -m, --model <list>   Filter by model alias (e.g. neon,carbon)
+  -m, --model <list>   Filter by model alias or Orchestrator pair (e.g. neon,hydrogen or neon+hydrogen)
   -s, --status <list>  Filter by status (e.g. failed,timed_out or running,queued)
   -e, --effort <list>  Filter by effort (low, medium, high, xhigh, max)
   --mode <list>        Filter by mode (modify, read_only)
@@ -511,7 +511,12 @@ function roundPct(part: number, total: number): number {
 }
 
 function matchesFilters(record: TaskRecord, filters: StatsFilters): boolean {
-  if (filters.models.length > 0 && !filters.models.includes(String(record.model.alias).toLowerCase())) return false;
+  if (filters.models.length > 0) {
+    // A model filter matches a task's planner or single model, its executor, or the pair ("neon+hydrogen")
+    const executor = record.orchestrator?.executor.alias;
+    const names = [record.model.alias, executor, executor ? `${record.model.alias}+${executor}` : undefined];
+    if (!names.some((name) => name !== undefined && filters.models.includes(String(name).toLowerCase()))) return false;
+  }
   if (filters.statuses.length > 0 && !filters.statuses.includes(record.status)) return false;
   if (filters.modes.length > 0 && !filters.modes.includes(record.mode)) return false;
   if (filters.efforts.length > 0 && !filters.efforts.includes(record.effort)) return false;
@@ -584,7 +589,7 @@ export function computeStats(
     { tasks: number; completed: number; failed: number; tokens: number; duration: number }
   >();
 
-  for (const alias of MODEL_ALIASES) buckets.set(alias, emptyBucket());
+  for (const alias of SINGLE_ALIASES) buckets.set(alias, emptyBucket());
 
   let inputTokens = 0;
   let outputTokens = 0;
@@ -612,7 +617,10 @@ export function computeStats(
 
     effortCounts.set(record.effort, (effortCounts.get(record.effort) ?? 0) + 1);
 
-    const alias: string = record.model.alias;
+    // An Orchestrator task is counted under its pair: planner+executor
+    const alias: string = record.orchestrator
+      ? `${record.model.alias}+${record.orchestrator.executor.alias}`
+      : record.model.alias;
     const isCompleted = record.status === "completed";
     const isFailed = record.status === "failed" || record.status === "timed_out";
 
@@ -721,9 +729,9 @@ export function computeStats(
   }
 
   const totalTasks = filtered.length;
-  const knownAliases = new Set<string>(MODEL_ALIASES);
+  const knownAliases = new Set<string>(SINGLE_ALIASES);
   const extraAliases = [...buckets.keys()].filter((alias) => !knownAliases.has(alias)).sort();
-  const orderedAliases = [...MODEL_ALIASES, ...extraAliases];
+  const orderedAliases = [...SINGLE_ALIASES, ...extraAliases];
 
   const models: ModelStats[] = orderedAliases.map((alias) => {
     const b = buckets.get(alias) ?? emptyBucket();
@@ -1120,7 +1128,9 @@ export function formatTaskDetail(record: TaskRecord, version: string, parent?: T
     "",
     `Title:    ${redact(record.title)}`,
     `Status:   ${record.status}${record.revisionOf ? ` (revision ${record.revisionNumber} of ${record.revisionOf})` : ""}`,
-    `Model:    ${record.model.alias} (${record.model.label}) · effort ${record.effort}`,
+    record.orchestrator
+      ? `Model:    Orchestrator · planner ${record.model.alias} (${record.model.label}) · executor ${record.orchestrator.executor.alias} (${record.orchestrator.executor.label})`
+      : `Model:    ${record.model.alias} (${record.model.label}) · effort ${record.effort}`,
     `Mode:     ${record.mode} (${record.isolation}) · project ${projectName(record.workingDirectory)}`,
     `Created:  ${shortTimestamp(record.createdAt)} · duration ${formatDuration(duration)}`,
     `Progress: ${record.progress.steps} steps · ${record.progress.toolCalls} tool calls · ${record.progress.permissionDenials.length} denials`,
