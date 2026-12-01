@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/matiqueue/relay-bridge/compare/relay-bridge-v0.3.0...relay-bridge-v0.3.1) (2026-12-01)
+
+
+### Features
+
+* **tui:** animate the live flow around a centered lead ([f8c81ee](https://github.com/matiqueue/relay-bridge/commit/f8c81ee62eb5f65a6bbe11c90a0fc5f2a70f2c9e)), closes [#42](https://github.com/matiqueue/relay-bridge/issues/42)
+
 ## [0.3.0](https://github.com/matiqueue/relay-bridge/compare/relay-bridge-v0.2.1...relay-bridge-v0.3.0) (2026-12-01)
 
 
