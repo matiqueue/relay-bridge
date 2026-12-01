@@ -1,9 +1,10 @@
 # Relay Bridge
 
-A local [MCP](https://modelcontextprotocol.io) server that lets **Claude Code delegate real repository work to
-other AI coding agents** — starting with **Gemini through the Google Antigravity CLI**.
+A local [MCP](https://modelcontextprotocol.io) server that lets **Claude Code delegate real repository work to the
+agents of the Google Antigravity CLI** — by default **Antigravity's Orchestrator**, a planner and an executor working
+in one conversation — and a terminal UI, `relay-bridge`, that **shows them at work, live**.
 
-Claude stays the tech lead: it plans, decides, reviews and integrates. Gemini becomes a contractor it can hand
+Claude stays the tech lead: it plans, decides, reviews and integrates. Antigravity's agents become a contractor it can hand
 well-defined tickets to — "port this repository's lint and CI setup to that one", "implement this endpoint with
 tests", "find out why this test is flaky" — and that does the work on its own: reads the code, edits files, runs the
 checks, fixes what it broke, commits on its own branch, pushes it if allowed and reports back. Claude gets a
@@ -12,9 +13,9 @@ structured report plus facts Relay Bridge verified itself, reviews the diff, and
 ```
 ┌──────────────┐  MCP (stdio)  ┌──────────────┐  agy -p … --output-format stream-json  ┌──────────────────┐
 │ Claude Code  │──────────────▶│ Relay Bridge │───────────────────────────────────────▶│ Antigravity CLI  │
-│ (the lead)   │◀──────────────│  task runner │◀───────── events, structured report ───│ Gemini (Hydrogen,│
-└──────────────┘  task ids,    └──────┬───────┘                                        │ Neon, Carbon) in │
-                  status,             │ git worktree add, verify commits/push           │ a sandbox        │
+│ (the lead)   │◀──────────────│  task runner │◀───────── events, structured report ───│ Orchestrator:    │
+└──────────────┘  task ids,    └──────┬───────┘                                        │ planner→executor │
+                  status,             │ git worktree add, verify commits/push           │ in a sandbox     │
                   results             ▼                                                 └────────┬─────────┘
                                ┌──────────────┐        edits, tests, commits, push               │
                                │ your repo    │◀─────────────────────────────────────────────────┘

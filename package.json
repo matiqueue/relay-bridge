@@ -1,7 +1,7 @@
 {
   "name": "relay-bridge",
   "version": "0.2.1",
-  "description": "A local MCP server that lets Claude Code delegate real repository work to other AI coding agents, starting with Gemini through the Google Antigravity CLI.",
+  "description": "A local MCP server that lets Claude Code delegate real repository work to the Google Antigravity CLI's agents (by default the Orchestrator's planner and executor), with a terminal UI that shows them at work, live.",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
@@ -58,5 +58,16 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
-  }
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "antigravity",
+    "gemini",
+    "orchestrator",
+    "agents",
+    "delegation",
+    "terminal-ui"
+  ]
 }
