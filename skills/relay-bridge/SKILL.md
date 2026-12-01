@@ -162,6 +162,12 @@ Up to `RELAY_BRIDGE_MAX_CONCURRENCY` tasks run at once (default 3, shared by eve
 `queued`. Each modifying task has its own worktree, but never give two agents the same files or changes that depend on
 each other — the conflict appears only when you integrate. Run dependent work one after the other.
 
+**When the quota runs out**, tasks wait instead of failing. A task due to start while its pool is empty stays `queued`
+with `waiting_for` (the pool and, if Antigravity says, when it refills). A task whose quota ran out mid-run keeps its
+work and continues the same conversation once the pool has quota again. Both start by themselves. Meanwhile do other
+work; tell the user the pool is empty if it blocks them (they may switch the Antigravity account by hand or wait), and
+`cancel_agent_task` a task that is no longer needed. Every Orchestrator role, Claude included, draws on the Gemini pool.
+
 ## What the agent cannot do
 
 The policy blocks: merging pull requests; pushing to integration branches; force-pushing; deleting or renaming
