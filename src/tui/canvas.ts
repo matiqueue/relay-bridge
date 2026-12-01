@@ -30,6 +30,7 @@ export class Canvas {
 
   /** Writes text from x, cut to `max` columns with an ellipsis. Returns the column after the text. */
   text(x: number, y: number, text: string, style?: Style, max = this.width - x): number {
+    if (max <= 0) return x;
     const chars = [...text];
     const shown = chars.length > max ? [...chars.slice(0, Math.max(0, max - 1)), "…"] : chars;
     shown.forEach((ch, i) => this.put(x + i, y, ch, style));

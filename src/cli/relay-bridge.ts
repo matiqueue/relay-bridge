@@ -6,7 +6,7 @@ import { useColor } from "../tui/ansi.js";
 import { RelayBridgeApp } from "../tui/app.js";
 import { flowModel, renderFlow } from "../tui/flow.js";
 import { VERSION } from "../version.js";
-import { HELP, parseCommand } from "./relay-bridge-command.js";
+import { DEFAULT_LEAD_NAME, HELP, parseCommand } from "./relay-bridge-command.js";
 import { runStats } from "./stats-command.js";
 
 async function main(): Promise<number> {
@@ -28,7 +28,7 @@ async function main(): Promise<number> {
   const config = loadConfig(process.env);
   const store = new TaskStore(config.tasksDir);
   const provider = new AntigravityProvider(config);
-  const lead = process.env.RELAY_BRIDGE_LEAD_NAME?.trim() || "Claude Code";
+  const lead = process.env.RELAY_BRIDGE_LEAD_NAME?.trim() || DEFAULT_LEAD_NAME;
   if (command.kind === "flow-once") {
     const model = flowModel(await store.list(), {
       now: Date.now(),

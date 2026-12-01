@@ -10,8 +10,11 @@ export const HELP = `Usage: relay-bridge [command]
 
 Outside a terminal, "relay-bridge" prints the statistics summary instead of opening the UI.
 The MCP server itself runs as "node dist/index.js" (or the relay-bridge-server command).
-RELAY_BRIDGE_LEAD_NAME names the lead in the flow (default "Claude Code"), e.g. "Claude Opus 5.5".
+RELAY_BRIDGE_LEAD_NAME names the lead in the flow (default "Claude Opus 5.5").
 `;
+
+/** The lead the flow shows when RELAY_BRIDGE_LEAD_NAME does not name another. */
+export const DEFAULT_LEAD_NAME = "Claude Opus 5.5";
 
 /** What the command line asks for; exported for tests. */
 export function parseCommand(
