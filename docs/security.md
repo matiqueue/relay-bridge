@@ -62,8 +62,20 @@ Always denied (modify and read-only), among others:
 - `gh pr merge/close/review`, `gh repo delete/edit/rename/archive`, `gh release`, `gh secret`, `gh variable`,
   `gh api`, `gh auth`, `gh workflow`, `gh run`, `gh ruleset`, `gh issue close/delete`;
 - `npm publish/unpublish/deprecate/owner/token/login/adduser`, `sudo`, `su`, `security`, `defaults write`,
-  `launchctl`, `osascript`, `crontab`, `rm` of `/` or the home directory, piping a download into a shell;
+  `launchctl`, `osascript`, `crontab`, `rm` of `/` or the home directory;
 - file-tool writes to the repository's `.git` directory and its hooks, and to reference directories.
+
+The rules that look for a word anywhere among a command's arguments (a force flag after the branch, a protected
+branch as the destination, `--output` in read-only runs) are `command(regex:…)` rules in the syntax the CLI evaluates
+(`src/providers/antigravity/command-rules.ts`): the pattern is split on spaces, each part is an anchored expression for
+one word, the parts match a prefix of the command's words, and backslash escapes do not work. Such a rule cannot say
+"anywhere", so each one is spelled out for the first 12 argument positions and for `git -C <dir>` / `git -c <name=value>`
+in front. Antigravity CLI 1.5.19 was probed with the rules: `git push -u origin x --force`, `git push origin main`,
+`git push -u origin HEAD:dev` and `git -C <repo> push origin main` are denied, `git push -u origin <task branch>`
+runs. `test/policy.test.ts` checks every rule with an emulation of this matching, not with JavaScript's
+`RegExp.test`. Piping a download into a shell cannot be expressed this way (each command of a pipe is checked on its
+own); the sandbox confines it instead: no network beyond the registry and GitHub hosts, no writes outside the
+workspace.
 
 Depending on the task: `git push` and `gh pr create` are denied unless `push` / `open_pull_request` are set;
 `git commit` is denied when `commit: false`.
@@ -108,7 +120,9 @@ before the run.
 - That the agent's changes are correct, secure or what you wanted — review the diff; that is the orchestrator's job.
 - That a command on the allow list cannot be misused. `git` is broadly allowed outside the sandbox for modifying runs
   (commits in a worktree must write the repository's shared `.git`); the deny list covers the destructive forms, but
-  a creative command line may slip past a prefix rule. Pushes are confined to what the deny rules recognise.
+  a creative command line may slip past a prefix rule. Pushes are confined to what the deny rules recognise: a
+  destructive argument placed after the twelfth argument position is out of their reach. Branch protection on the
+  remote (rulesets) is the layer that holds there.
 - Protection against other software on your machine or a compromised account.
 - The guarantees of the Antigravity sandbox itself on platforms where it is unavailable (then `--sandbox` has no
   effect; `npm run doctor` and the Antigravity docs tell you whether it is).
