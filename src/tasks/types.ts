@@ -92,6 +92,20 @@ export interface TaskOrchestrator {
   };
 }
 
+/**
+ * Why a queued task does not start yet. Today only quota: the task's pool was exhausted when it was due, or its last
+ * run stopped on a quota error. It starts (or resumes its conversation) by itself once the pool has quota again.
+ */
+export interface TaskWaiting {
+  readonly reason: "quota";
+  readonly pool: string | undefined;
+  /** When the provider expects the pool to refill, if it said. */
+  readonly resetsAt: string | undefined;
+  readonly since: string;
+  /** Not checked again before this time. */
+  readonly checkAfter: string;
+}
+
 /** The quota of the pool the task's model draws on, around the task's runs. */
 export interface TaskQuota {
   readonly pool: string;
@@ -188,6 +202,8 @@ export interface TaskRecord {
   denialsSeen?: number;
   /** Absent when the provider could not tell, and in records before 0.3. */
   quota?: TaskQuota | undefined;
+  /** Set while a queued task waits for quota. */
+  waiting?: TaskWaiting | undefined;
 }
 
 export function emptyProgress(): TaskProgress {

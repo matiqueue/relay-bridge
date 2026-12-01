@@ -333,8 +333,9 @@ destructive git operations was verified with 1.5.15, and its word-syntax push ru
   write command lines that the policy can approve (see [docs/security.md](docs/security.md)); when a turn still ends,
   Relay Bridge resumes the conversation and asks the agent to finish and report (twice at most) — an agent that really
   needs a denied command reports it as a blocker.
-- **Quota.** Runs use your plan's Antigravity quota; heavy parallel use can exhaust it (the task then fails with the
-  CLI's message).
+- **Quota.** Runs use your plan's Antigravity quota; heavy parallel use can exhaust it. A task does not fail on it: it
+  waits as `queued` while its pool is empty (checked with `agy -p /usage`, no model call; `RELAY_BRIDGE_QUOTA_RECHECK_MS`,
+  default one minute) and, if the quota ran out mid-run, continues the same conversation with its work kept.
 - **Read-only is enforced by the sandbox, not by Relay Bridge.** After a read-only task, Relay Bridge reports any
   change it sees in the repository (which may also come from you).
 

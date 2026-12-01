@@ -35,9 +35,9 @@ effort levels, and the Orchestrator — the same way the MCP server sees them.
 - `INVALID_INPUT` for a model choice means a role the alias cannot play: `opus` only plans (give it an executor),
   `hydrogen` cannot plan (use it alone or as the executor), `carbon` cannot execute.
 - `MODEL_UNAVAILABLE` also comes from revising a retired `argon` task without naming a new model.
-- `QUOTA_EXHAUSTED` (and `error_code: "QUOTA_EXHAUSTED"` in task status/result) means the Antigravity CLI hit a quota or
-  rate limit. Wait for quota to reset, lower concurrency or effort, or retry on another available model (e.g.
-  `hydrogen`) with `request_task_revision`.
+- `QUOTA_EXHAUSTED` from `list_available_models` means the Antigravity CLI hit a quota or rate limit while listing
+  models. Tasks do not fail on quota: they wait (see Quota below). Older task records may still carry
+  `error_code: "QUOTA_EXHAUSTED"`.
 - Effort levels differ per model: Carbon, Opus and Sonnet have no `xhigh` on current accounts. `effort` is checked
   against the planner (or single model), `executor_effort` against the executor; the error lists the supported levels.
 - `argon` is retired. `delegate_task` rejects it; revising a task that ran on Argon fails with `MODEL_UNAVAILABLE`
@@ -82,6 +82,10 @@ status`), keep what you need, then clean up.
 
 ## Quota
 
-Each run uses your Antigravity plan's quota (it refreshes every few hours on paid plans). Lower
-`RELAY_BRIDGE_MAX_CONCURRENCY`, use lower efforts for simple work, send routine work to Hydrogen, and prefer Neon
-over Carbon unless the task needs Carbon.
+Each run uses your Antigravity plan's quota, per pool (Gemini, and Claude and GPT), with a weekly and a five-hour limit
+(`agy -p /usage` shows them). When a task's pool is empty, the task waits as `queued` and `check_agent_status` shows
+`waiting_for` with the pool and the expected refill. It is checked again every `RELAY_BRIDGE_QUOTA_RECHECK_MS`
+(default one minute) and starts as soon as the pool has quota — also before the announced refill, for example after
+you switch the Antigravity account by hand. A run that hit the limit mid-turn keeps its work and continues the same
+conversation. `cancel_agent_task` drops a waiting task. To make quota last, lower `RELAY_BRIDGE_MAX_CONCURRENCY` and
+keep the default Orchestrator pair for most work; `relay-stats` shows what each task used of a weekly limit.

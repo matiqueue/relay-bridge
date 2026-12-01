@@ -141,6 +141,15 @@ Two measurements, both written in the single finalize write:
   between (`overlappingTasks`). The weekly window's difference is the task's share of a weekly limit when no other
   task overlapped; when the window reset in between, nothing is claimed.
 
+## Waiting for quota and resuming
+
+Before a queued task starts, the scheduler reads its pool (`readQuota`, reused for `RELAY_BRIDGE_QUOTA_RECHECK_MS`) and
+keeps the task queued while a window of that pool is at zero, with `waiting` saying why (`tasks/waiting.ts`). A fresh
+reading decides, never the announced reset alone, so quota that comes back early is used at once. A run that stops on
+a quota error is not finalized: it goes back to the queue with `waiting` set, and resumes its own conversation with a
+short prompt once the pool has quota (`tasks/resume.ts`, reason `quota`, which does not count against the
+continuation limit). A wait spends no run time, because the timeout counts from each run's start.
+
 ## Revisions
 
 `request_task_revision` creates a new task that points at its parent (`revision_of`): the same branch and worktree

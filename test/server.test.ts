@@ -1,9 +1,11 @@
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer } from "../src/server.js";
-import { cleanupAll, harness, makeRepo } from "./helpers.js";
+import { cleanupAll, harness, makeRepo, tempDir } from "./helpers.js";
 
 afterEach(cleanupAll);
 
@@ -160,17 +162,24 @@ describe("MCP server", () => {
     });
     expect(relative.body.error).toBe("INVALID_INPUT");
 
-    const quota = await call(client, "delegate_task", {
-      task: "Trigger a quota exhaustion failure. [[fake:fail]]",
-      working_directory: makeRepo(),
-      execution_mode: "read_only",
-    });
-    const quotaStatus = await call(client, "check_agent_status", { task_id: quota.body.task_id, wait_seconds: 20 });
-    expect(quotaStatus.body.status).toBe("failed");
-    expect(quotaStatus.body.error_code).toBe("QUOTA_EXHAUSTED");
-    expect(quotaStatus.body.next).toMatch(/Quota or rate limit was exhausted/);
-    const quotaResult = await call(client, "get_agent_result", { task_id: quota.body.task_id });
-    expect(quotaResult.body.outcome.error_code).toBe("QUOTA_EXHAUSTED");
+    // A task whose quota pool is empty waits, and its status says why and what to do
+    const quotaFile = path.join(tempDir(), "gemini-weekly");
+    writeFileSync(quotaFile, "0");
+    process.env.FAKE_AGY_QUOTA_FILE = quotaFile;
+    try {
+      const quota = await call(client, "delegate_task", {
+        task: "A task that has to wait for quota.",
+        working_directory: makeRepo(),
+        execution_mode: "read_only",
+      });
+      const quotaStatus = await call(client, "check_agent_status", { task_id: quota.body.task_id });
+      expect(quotaStatus.body.status).toBe("queued");
+      expect(quotaStatus.body.waiting_for).toMatchObject({ reason: "quota", pool: "Gemini Models" });
+      expect(quotaStatus.body.next).toMatch(/Waiting for the Gemini Models quota/);
+      await call(client, "cancel_agent_task", { task_id: quota.body.task_id });
+    } finally {
+      delete process.env.FAKE_AGY_QUOTA_FILE;
+    }
   });
 
   it("no longer accepts the retired argon alias", async () => {
