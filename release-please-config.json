@@ -3,6 +3,20 @@
   "include-component-in-tag": true,
   "group-pull-request-title-pattern": "🔖 Release:${component} v${version}",
   "pull-request-title-pattern": "🔖 Release:${component} v${version}",
+  "changelog-sections": [
+    { "type": "feat", "section": "Features" },
+    { "type": "fix", "section": "Bug Fixes" },
+    { "type": "security", "section": "Security" },
+    { "type": "perf", "section": "Performance" },
+    { "type": "refactor", "section": "Refactoring" },
+    { "type": "revert", "section": "Reverts" },
+    { "type": "docs", "section": "Documentation", "hidden": true },
+    { "type": "chore", "section": "Chores", "hidden": true },
+    { "type": "test", "section": "Tests", "hidden": true },
+    { "type": "build", "section": "Build", "hidden": true },
+    { "type": "ci", "section": "CI", "hidden": true },
+    { "type": "spike", "section": "Spikes", "hidden": true }
+  ],
   "packages": {
     ".": {
       "release-type": "node",

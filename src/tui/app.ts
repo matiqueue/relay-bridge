@@ -120,7 +120,7 @@ export class RelayBridgeApp {
         lead: this.options.lead,
       });
       const title = paint(" Live flow ", { fg: PALETTE.text, bold: true }, color);
-      lines = [title, ...renderFlow(model, width, this.frame).lines(color)];
+      lines = [title, ...renderFlow(model, width, this.frame, height - 2).lines(color)];
     } else {
       const stats = computeStats(this.records, { window: this.statsWindow });
       const table = formatStatsTable(stats, this.options.version, this.statsView, 200).trimEnd().split("\n");

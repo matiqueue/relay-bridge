@@ -227,16 +227,18 @@ To inspect local usage across models, sessions/tasks, projects and days without 
 
 `relay-bridge` (or `npm run ui`) opens a colored, full-screen UI in your terminal with two views:
 
-- **Live flow** — the lead (Claude Code) feeds Relay Bridge, which branches out to every delegated agent. An
-  Orchestrator agent shows its planner handing over to its executor. Running agents animate, and every card shows the
-  roles and efforts, the agent's current tool, its live tokens (in, out, read from the cache), steps and tool calls,
-  elapsed time and its share of the weekly quota; a task waiting for quota says so. The bridge shows how much of each
-  quota pool is left.
+- **Live flow** — the lead (Claude Opus 5.5 by default) sits in the middle on top, with an arrow down to Relay
+  Bridge, which branches out to every delegated agent, all in one violet-to-cyan color family. Traffic moves on the
+  lines: a task travels down (●) while it is handed over, a result travels back up (◆) when the agent finishes; a
+  working agent spins and a light runs along its card, a waiting agent's line is dotted. Every card shows the roles
+  and efforts (an Orchestrator's planner handing over to its executor), the current tool, live tokens (in, out, read
+  from the cache), steps and tool calls, elapsed time and its share of the weekly quota. The bridge shows how much of
+  each quota pool is left; live agents come first and the cards fit the terminal (two per row at 80 columns).
 - **Statistics** — the `relay-bridge stats` views, switched with ←/→, with time windows on `t`/`w`/`a`.
 
 It only reads (`~/.relay-bridge/tasks` about once a second, `agy -p /usage` once a minute, no model call) and never
 changes a task. `relay-bridge flow` opens the flow directly, `relay-bridge flow --once` prints one frame, and
-`RELAY_BRIDGE_LEAD_NAME` names the lead (for example `"Claude Opus 5.5"`). Install the command once, after building:
+`RELAY_BRIDGE_LEAD_NAME` names another lead (for example `"Claude Sonnet 5.5"`). Install the command once, after building:
 
 ```bash
 ln -sf "$PWD/dist/cli/relay-bridge.js" ~/.local/bin/relay-bridge   # any directory on your PATH
