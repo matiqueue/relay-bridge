@@ -167,7 +167,7 @@ export interface UsageStats {
   readonly tasks: readonly TaskRow[];
 }
 
-export const STATS_HELP = `Usage: relay-stats [view | task-id] [window] [filters] [options]
+export const STATS_HELP = `Usage: relay-bridge stats [view | task-id] [window] [filters] [options]
 
 Local Relay Bridge usage statistics from ~/.relay-bridge/tasks (zero LLM tokens).
 
@@ -204,12 +204,12 @@ Options:
   -h, --help           Show this help message
 
 Examples:
-  relay-stats                           Summary of all tasks
-  relay-stats 7d                        Summary of the last 7 days
-  relay-stats sessions 24h              Tasks from the last 24 hours
-  relay-stats tasks -s failed,timed_out Only failed or timed-out tasks
-  relay-stats projects --sort tokens    Projects ranked by token usage
-  relay-stats full today                Full breakdown for today
+  relay-bridge stats                           Summary of all tasks
+  relay-bridge stats 7d                        Summary of the last 7 days
+  relay-bridge stats sessions 24h              Tasks from the last 24 hours
+  relay-bridge stats tasks -s failed,timed_out Only failed or timed-out tasks
+  relay-bridge stats projects --sort tokens    Projects ranked by token usage
+  relay-bridge stats full today                Full breakdown for today
 `;
 
 const EMPTY_FILTERS: StatsFilters = {
