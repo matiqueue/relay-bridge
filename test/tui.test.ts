@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { parseCommand } from "../src/cli/relay-bridge-command.js";
 import { computeStats, formatStatsTable } from "../src/tasks/stats.js";
 import { emptyProgress, type TaskRecord } from "../src/tasks/types.js";
-import { stripAnsi, useColor, visibleWidth } from "../src/tui/ansi.js";
+import { PALETTE, stripAnsi, useColor, visibleWidth } from "../src/tui/ansi.js";
 import { Canvas } from "../src/tui/canvas.js";
-import { flowModel, renderFlow } from "../src/tui/flow.js";
+import { flowModel, phaseOf, renderFlow, type FlowModel } from "../src/tui/flow.js";
 import { renderMenu, renderStats } from "../src/tui/views.js";
 
 const NOW = Date.parse("2026-12-01T12:00:00.000Z");
@@ -143,19 +143,110 @@ describe("flowModel", () => {
     expect(MODEL.agents.map((a) => a.id)).toEqual(["rb-20261201-run001", "rb-20261201-wait01", "rb-20261201-done01"]);
     const [running, waiting, done] = MODEL.agents;
     expect(running).toMatchObject({
-      lead: { name: "Neon", effort: "high", vendor: "Gemini" },
+      phase: "working",
+      lead: { name: "Neon", effort: "high" },
       executor: { name: "Hydrogen", effort: "high" },
       activity: "run_command npm test",
+      activityFresh: true,
       elapsedSeconds: 252,
     });
-    expect(waiting).toMatchObject({ waitingFor: "Gemini Models", lead: { name: "Opus", vendor: "Claude" } });
-    expect(done?.executor).toBeUndefined();
+    expect(waiting).toMatchObject({ phase: "waiting", waitingFor: "Gemini Models", lead: { name: "Opus" } });
+    expect(done).toMatchObject({ phase: "done", executor: undefined });
     expect(MODEL.counts).toMatchObject({ running: 1, waiting: 1, queued: 0 });
     expect(MODEL.pools).toEqual([{ name: "Gemini Models", weeklyPct: 42, exhausted: false }]);
   });
 });
 
+describe("phaseOf", () => {
+  const at = (ms: number) => new Date(NOW - ms).toISOString();
+  it.each([
+    ["handover", { status: "running", startedAt: at(3_000) }],
+    ["working", { status: "running", startedAt: at(60_000) }],
+    ["returning", { status: "completed", finishedAt: at(5_000) }],
+    ["returning", { status: "failed", finishedAt: at(5_000) }],
+    ["done", { status: "completed", finishedAt: at(60_000) }],
+    ["failed", { status: "timed_out", finishedAt: at(60_000) }],
+    ["queued", { status: "queued", startedAt: undefined }],
+    ["input", { status: "awaiting_input" }],
+    ["stopped", { status: "cancelled", finishedAt: at(5_000) }],
+  ] as const)("%s for %o", (phase, overrides) => {
+    expect(phaseOf(task({ id: "rb-x", title: "x", ...overrides }), NOW)).toBe(phase);
+  });
+
+  it("puts live agents first, so the first row shows the traffic", () => {
+    const model = flowModel(
+      [
+        task({ id: "rb-old", title: "Old", status: "completed", finishedAt: new Date(NOW - 60_000).toISOString() }),
+        task({ id: "rb-back", title: "Back", status: "completed", finishedAt: new Date(NOW - 5_000).toISOString() }),
+      ],
+      { now: NOW, version: "0.3.0", lead: "Claude Opus 5.5", quota: undefined },
+    );
+    expect(model.agents.map((a) => a.phase)).toEqual(["returning", "done"]);
+  });
+});
+
 describe("renderFlow", () => {
+  const text = (model: FlowModel, width: number, frame: number, height?: number) =>
+    renderFlow(model, width, frame, height).lines(false);
+  const single = (overrides: Partial<TaskRecord>) =>
+    flowModel([task({ id: "rb-one", title: "One", ...overrides })], {
+      now: NOW,
+      version: "0.3.0",
+      lead: "Claude Opus 5.5",
+      quota: undefined,
+    });
+
+  it("centers the lead above the bridge, with an arrow down to it", () => {
+    const lines = text(MODEL, 100, 0);
+    const leadLine = lines.findIndex((line) => line.includes("Claude Opus 5.5"));
+    const leadAt = lines[leadLine]!.indexOf("Claude Opus 5.5") + "Claude Opus 5.5".length / 2;
+    expect(Math.abs(leadAt - 50)).toBeLessThanOrEqual(2);
+    const arrow = lines.findIndex((line) => line[50] === "▼");
+    expect(arrow).toBeGreaterThan(leadLine);
+    expect(lines[arrow + 1]).toContain("─");
+    expect(lines.findIndex((line) => line.includes("Relay Bridge 0.3.0"))).toBe(arrow + 2);
+  });
+
+  it("sends a task down while it is handed over and a result up while it returns", () => {
+    const down = single({ startedAt: new Date(NOW - 2_000).toISOString() });
+    const up = single({ status: "completed", finishedAt: new Date(NOW - 2_000).toISOString() });
+    const below = (model: FlowModel, frame: number) => text(model, 80, frame).slice(4).join("\n");
+    const frames = (model: FlowModel) => [0, 1, 2, 3, 4, 5, 6].map((f) => below(model, f));
+    // The legend and the roles use the same marks; a packet is one that is followed by neither
+    const taskPacket = /●(?! task going out)/;
+    const resultPacket = /◆(?! result coming back| Hydrogen)/;
+    expect(frames(down).every((frame) => frame.includes("task received"))).toBe(true);
+    expect(frames(down).some((frame) => taskPacket.test(frame))).toBe(true);
+    expect(frames(down).some((frame) => resultPacket.test(frame))).toBe(false);
+    expect(frames(up).every((frame) => frame.includes("result on its way"))).toBe(true);
+    expect(frames(up).some((frame) => resultPacket.test(frame))).toBe(true);
+    expect(frames(up).some((frame) => taskPacket.test(frame))).toBe(false);
+    expect(new Set(frames(down)).size).toBeGreaterThan(1);
+    expect(new Set(frames(up)).size).toBeGreaterThan(1);
+  });
+
+  it("keeps finished and waiting agents still, with a dotted line to a waiting one", () => {
+    const done = single({ status: "completed", finishedAt: new Date(NOW - 60_000).toISOString() });
+    expect(text(done, 80, 1)).toEqual(text(done, 80, 2));
+    const waiting = single({
+      status: "queued",
+      startedAt: undefined,
+      waiting: RECORDS[1]!.waiting,
+    });
+    expect(text(waiting, 80, 1)).toEqual(text(waiting, 80, 2));
+    expect(text(waiting, 80, 0).join("\n")).toContain("┆");
+  });
+
+  it("fits the height and counts the agents it leaves out", () => {
+    const many = flowModel(
+      Array.from({ length: 8 }, (_, i) => task({ id: `rb-${i}`, title: `Task ${i}` })),
+      { now: NOW, version: "0.3.0", lead: "Claude Opus 5.5", quota: undefined },
+    );
+    const lines = text(many, 80, 0, 30);
+    expect(lines.length).toBeLessThanOrEqual(30);
+    expect(lines.join("\n")).toContain("+6 more");
+  });
+
   it.each([40, 60, 100, 160])("fits %i columns and shows the lead, the bridge and every agent", (width) => {
     const lines = renderFlow(MODEL, width, 5).lines(true);
     expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
@@ -185,6 +276,14 @@ describe("menu and statistics", () => {
     const text = lines.map(stripAnsi).join("\n");
     expect(text).toContain("Live flow");
     expect(text).toContain("▶ 2  Statistics");
+  });
+
+  it("colors the statistics with one accent and greys", () => {
+    const table = formatStatsTable(computeStats(RECORDS, { now: new Date(NOW) }), "0.3.0", "summary").split("\n");
+    const lines = renderStats(table, "summary", { kind: "all", label: "all time" }, 120, 40, 0, true);
+    const used = new Set([...lines.join("").matchAll(/38;5;(\d+)/g)].map((m) => Number(m[1])));
+    const allowed = new Set<number>([PALETTE.bridge, PALETTE.text, PALETTE.muted, PALETTE.faint, PALETTE.quiet]);
+    expect([...used].filter((c) => !allowed.has(c))).toEqual([]);
   });
 
   it("renders the statistics with tabs and windows, clipped and scrolled", () => {

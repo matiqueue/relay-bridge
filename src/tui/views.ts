@@ -70,21 +70,14 @@ export function renderStats(
   scroll: number,
   color: boolean,
 ): string[] {
+  const accent: Style = { fg: PALETTE.bridge, bold: true };
   const tabs = STATS_VIEWS.filter((v) => v !== "full")
-    .map((v) =>
-      v === view
-        ? paint(` ${v} `, { fg: PALETTE.bridge, bold: true }, color)
-        : paint(` ${v} `, { fg: PALETTE.muted }, color),
-    )
-    .join(paint("│", { fg: PALETTE.faint }, color));
+    .map((v) => paint(` ${v} `, v === view ? accent : { fg: PALETTE.muted }, color))
+    .join(paint("│", { fg: PALETTE.quiet }, color));
   const windows = WINDOWS.map(({ key, window: w }) =>
-    paint(
-      `[${key}] ${w.label}`,
-      w.label === window.label ? { fg: PALETTE.accent, bold: true } : { fg: PALETTE.faint },
-      color,
-    ),
+    paint(`[${key}] ${w.label}`, w.label === window.label ? accent : { fg: PALETTE.faint }, color),
   ).join("  ");
-  const body = table.map((line, i) => colorizeTableLine(line, i, color));
+  const body = table.map((line, i) => colorizeTableLine(line, i, table[i + 1], color));
   const visible = Math.max(1, height - 4);
   const top = Math.max(0, Math.min(scroll, body.length - visible));
   return [
@@ -95,13 +88,17 @@ export function renderStats(
   ];
 }
 
-function colorizeTableLine(line: string, index: number, color: boolean): string {
+const SEPARATOR = /^[─━]+\s*$/;
+
+/** One accent (the bars and the chosen tab), greys for the rest; the numbers keep the terminal's own color. */
+function colorizeTableLine(line: string, index: number, next: string | undefined, color: boolean): string {
   if (!color) return line;
-  if (index === 0) return paint(line, { fg: PALETTE.bridge, bold: true }, color);
-  if (/^[─━\s]+$/.test(line)) return paint(line, { fg: PALETTE.faint }, color);
+  if (index === 0) return paint(line, { fg: PALETTE.text, bold: true }, color);
+  if (SEPARATOR.test(line)) return paint(line, { fg: PALETTE.quiet }, color);
+  if (next !== undefined && SEPARATOR.test(next)) return paint(line, { fg: PALETTE.muted, bold: true }, color);
   return line
-    .replace(/█+/g, (bar) => paint(bar, { fg: PALETTE.running }, color))
-    .replace(/░+/g, (bar) => paint(bar, { fg: PALETTE.faint }, color))
+    .replace(/█+/g, (bar) => paint(bar, { fg: PALETTE.bridge }, color))
+    .replace(/░+/g, (bar) => paint(bar, { fg: PALETTE.quiet }, color))
     .replace(/^(\w[\w ]*:)/, (label) => paint(label, { fg: PALETTE.muted }, color));
 }
 

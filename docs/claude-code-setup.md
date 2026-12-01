@@ -75,7 +75,7 @@ Replace the last sentence with the project's own conventions.
 ## 5. Optional: the `relay-bridge` command (live flow and statistics)
 
 `relay-bridge` opens an interactive terminal UI: a live, animated flow of the lead, Relay Bridge and every delegated
-agent (roles, current tool, live tokens, quota share), and the usage statistics. `relay-bridge stats` prints the
+agent (tasks going out, results coming back, roles, current tool, live tokens, quota share), and the usage statistics. `relay-bridge stats` prints the
 statistics without the UI (`summary`, `tasks`/`sessions`, `models`, `projects`, `daily`, `full`, or a single
 `<task-id>`), with time windows (`today`, `yesterday`, `24h`, `7d`, `2w`, `--since YYYY-MM-DD`) and filters
 (`-m`/`--model`, `-s`/`--status`, `-e`/`--effort`, `--mode`, `-p`/`--project`, `--sort`, `--limit`, `--json`), so it
