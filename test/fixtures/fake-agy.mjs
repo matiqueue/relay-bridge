@@ -52,7 +52,7 @@ const MODELS = [
 ];
 
 if (args[0] === "--version") {
-  process.stdout.write("1.5.15-fake\n");
+  process.stdout.write("1.5.25-fake\n");
   process.exit(0);
 }
 
@@ -77,25 +77,17 @@ if (args[0] === "models") {
   process.exit(0);
 }
 
-const prompt = flag("-p");
-if (prompt === undefined) {
-  process.stderr.write("fake-agy: only -p is supported\n");
-  process.exit(2);
-}
-
-const model = flag("--model") ?? "gemini-4-neon-medium";
-
-// `agy -p /usage`, answered locally like the real CLI. FAKE_AGY_QUOTA_FILE holds the Gemini pool's remaining weekly
-// fraction (default 1); every model run takes 0.02 of it, so a task's start and finish differ
+// `agy usage --json` (1.5.22+) and legacy `agy -p /usage`, answered locally like the real CLI.
+// FAKE_AGY_QUOTA_FILE holds the Gemini pool's remaining weekly fraction (default 1); every model run takes 0.02 of it.
 const quotaFile = process.env.FAKE_AGY_QUOTA_FILE;
 const geminiRemaining = () => (quotaFile && existsSync(quotaFile) ? Number(readFileSync(quotaFile, "utf8")) : 1);
-if (prompt === "/usage") {
+const emitUsage = () => {
   const bucket = (id, window, remaining_fraction) => ({
     id,
     name: window,
     window,
     remaining_fraction,
-    reset_time: "2026-12-03T08:04:12Z",
+    reset_time: "2099-12-03T08:04:12Z",
   });
   emit({
     conversation_id: "",
@@ -124,7 +116,19 @@ if (prompt === "/usage") {
     },
   });
   process.exit(0);
+};
+
+if (args[0] === "usage") emitUsage();
+
+const prompt = flag("-p");
+if (prompt === undefined) {
+  process.stderr.write("fake-agy: only -p is supported\n");
+  process.exit(2);
 }
+
+const model = flag("--model") ?? "gemini-4-neon-medium";
+
+if (prompt === "/usage") emitUsage();
 // An Orchestrator run draws on the Gemini pool, whatever its planner and executor
 if (quotaFile && prompt !== "/effort" && model.startsWith("gemini-")) {
   writeFileSync(quotaFile, String(Math.max(0, geminiRemaining() - 0.02)));

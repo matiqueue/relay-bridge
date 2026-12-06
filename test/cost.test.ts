@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TokenUsage } from "../src/providers/types.js";
-import { addUsage, ownUsage, poolOf, weeklyShareUsed } from "../src/tasks/cost.js";
+import { addUsage, fiveHourShareUsed, ownUsage, poolOf, weeklyShareUsed } from "../src/tasks/cost.js";
 import type { TaskQuota, TaskRecord } from "../src/tasks/types.js";
 
 const usage = (input: number, cache = 0): TokenUsage => ({
@@ -114,5 +114,22 @@ describe("weeklyShareUsed", () => {
     expect(weeklyShareUsed(quota(0.1, 0.9, 0, ["2026-12-03T08:00:00Z", "2026-12-10T08:00:00Z"]))).toBeUndefined();
     expect(weeklyShareUsed({ ...quota(0.5, 0.4), atFinish: undefined })).toBeUndefined();
     expect(weeklyShareUsed(undefined)).toBeUndefined();
+  });
+
+  it("measures 5-hour quota share and ignores disabled windows", () => {
+    const q: TaskQuota = {
+      pool: "Gemini Models",
+      since: "2026-12-06T10:00:00.000Z",
+      atStart: [{ window: "5h", remainingFraction: 0.85, resetsAt: "2026-12-06T15:00:00Z", disabled: false }],
+      atFinish: [{ window: "5h", remainingFraction: 0.72, resetsAt: "2026-12-06T15:00:00Z", disabled: false }],
+      overlappingTasks: 0,
+    };
+    expect(fiveHourShareUsed(q)).toEqual({ share: expect.closeTo(0.13, 6), alone: true });
+    expect(
+      fiveHourShareUsed({
+        ...q,
+        atStart: [{ window: "5h", remainingFraction: 1, resetsAt: undefined, disabled: true }],
+      }),
+    ).toBeUndefined();
   });
 });

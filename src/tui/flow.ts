@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { QuotaSnapshot, TokenUsage } from "../providers/types.js";
-import { weeklyShareUsed } from "../tasks/cost.js";
+import { fiveHourShareUsed, weeklyShareUsed } from "../tasks/cost.js";
 import { formatDuration, formatTokens } from "../tasks/stats.js";
 import type { TaskRecord, TaskStatus } from "../tasks/types.js";
 import { PALETTE, SCANNER, type Style } from "./ansi.js";
@@ -37,17 +37,23 @@ export interface FlowAgent {
   /** The last tool call is only a few seconds old. */
   readonly activityFresh: boolean;
   readonly elapsedSeconds: number | undefined;
+  readonly fiveHourPct: number | undefined;
   readonly quotaPct: number | undefined;
   readonly commits: number | undefined;
 }
 
 export interface FlowPool {
   readonly name: string;
+  readonly fiveHourPct: number | undefined;
+  readonly fiveHourResetsAt: string | undefined;
+  readonly fiveHourDisabled: boolean;
   readonly weeklyPct: number | undefined;
+  readonly weeklyResetsAt: string | undefined;
   readonly exhausted: boolean;
 }
 
 export interface FlowModel {
+  readonly now: number;
   readonly lead: string;
   readonly version: string;
   readonly agents: readonly FlowAgent[];
@@ -105,6 +111,7 @@ export function flowModel(
   const startOfDay = new Date(now);
   startOfDay.setHours(0, 0, 0, 0);
   return {
+    now,
     lead: options.lead,
     version: options.version,
     agents: shown,
@@ -117,9 +124,15 @@ export function flowModel(
     },
     pools: (options.quota?.pools ?? []).map((pool) => {
       const weekly = pool.windows.find((w) => w.window === "weekly");
+      const fiveHour = pool.windows.find((w) => w.window === "5h");
       return {
         name: pool.name,
+        fiveHourPct:
+          fiveHour?.remainingFraction !== undefined ? Math.round(fiveHour.remainingFraction * 100) : undefined,
+        fiveHourResetsAt: fiveHour?.resetsAt,
+        fiveHourDisabled: fiveHour?.disabled === true,
         weeklyPct: weekly?.remainingFraction !== undefined ? Math.round(weekly.remainingFraction * 100) : undefined,
+        weeklyResetsAt: weekly?.resetsAt,
         exhausted: pool.windows.some(
           (w) => !w.disabled && w.remainingFraction !== undefined && w.remainingFraction <= 0,
         ),
@@ -133,6 +146,7 @@ function agentOf(record: TaskRecord, now: number): FlowAgent {
   const started = record.startedAt ? Date.parse(record.startedAt) : undefined;
   const ended = record.finishedAt ? Date.parse(record.finishedAt) : now;
   const used = weeklyShareUsed(record.quota);
+  const used5h = fiveHourShareUsed(record.quota);
   const last = record.progress.lastTool;
   return {
     id: record.id,
@@ -149,6 +163,7 @@ function agentOf(record: TaskRecord, now: number): FlowAgent {
     activity: last ? `${last.name}${last.summary && last.summary !== last.name ? ` ${last.summary}` : ""}` : undefined,
     activityFresh: last !== undefined && now - Date.parse(last.at) < FRESH_MS,
     elapsedSeconds: started !== undefined ? Math.max(0, Math.round((ended - started) / 1000)) : undefined,
+    fiveHourPct: used5h ? Math.round(used5h.share * 1000) / 10 : undefined,
     quotaPct: used ? Math.round(used.share * 1000) / 10 : undefined,
     commits: record.verification?.kind === "git" ? record.verification.commits.length : undefined,
   };
@@ -187,8 +202,6 @@ function roleOf(label: string, effort: string): FlowRole {
 const LEAD_H = 4;
 const LINK = 4;
 const BRIDGE_Y = LEAD_H + LINK;
-const BRIDGE_H = 5;
-const BUS_Y = BRIDGE_Y + BRIDGE_H + 1;
 const DROP = 2;
 const CARD_H = 7;
 const ROW_H = 1 + DROP + CARD_H + 1;
@@ -211,9 +224,11 @@ export function renderFlow(model: FlowModel, width: number, frame: number, heigh
   const down = model.agents.some((a) => a.phase === "handover");
   const up = model.agents.some((a) => a.phase === "returning");
   const busy = model.agents.some((a) => isLive(a.phase));
+  const bridgeH = 4 + Math.max(1, model.pools.length);
+  const busY = BRIDGE_Y + bridgeH + 1;
 
   leadNode(canvas, cx, width, model.lead, frame, down || up);
-  bridgeNode(canvas, cx, width, model, frame, down || up);
+  bridgeNode(canvas, cx, width, bridgeH, model, frame, down || up);
   const links: Link[] = [
     {
       path: route([cx, LEAD_H], [cx, BRIDGE_Y - 1]),
@@ -229,28 +244,28 @@ export function renderFlow(model: FlowModel, width: number, frame: number, heigh
 
   if (model.agents.length === 0) {
     drawLinks(canvas, links, frame);
-    canvas.put(cx, BRIDGE_Y + BRIDGE_H, "┆", s(PALETTE.quiet));
-    centered(canvas, cx, BRIDGE_Y + BRIDGE_H + 2, [{ text: "No agents at work.", style: s(PALETTE.muted) }], width);
+    canvas.put(cx, BRIDGE_Y + bridgeH, "┆", s(PALETTE.quiet));
+    centered(canvas, cx, BRIDGE_Y + bridgeH + 2, [{ text: "No agents at work.", style: s(PALETTE.muted) }], width);
     centered(
       canvas,
       cx,
-      BRIDGE_Y + BRIDGE_H + 3,
+      BRIDGE_Y + bridgeH + 3,
       [{ text: "Delegate a task from Claude Code and it appears here, live.", style: s(PALETTE.faint) }],
       width,
     );
     return canvas;
   }
 
-  canvas.put(cx, BRIDGE_Y + BRIDGE_H - 1, "┬", s(PALETTE.bridge));
-  const { slots, hidden, bottom } = layout(model.agents, width, height);
+  canvas.put(cx, BRIDGE_Y + bridgeH - 1, "┬", s(PALETTE.bridge));
+  const { slots, hidden, bottom } = layout(model.agents, width, height, busY);
   for (const slot of slots) {
     const path =
       slot.row === 0
-        ? route([cx, BUS_Y - 1], [cx, BUS_Y], [slot.center, BUS_Y], [slot.center, slot.y - 1])
+        ? route([cx, busY - 1], [cx, busY], [slot.center, busY], [slot.center, slot.y - 1])
         : route(
-            [cx, BUS_Y - 1],
-            [cx, BUS_Y],
-            [0, BUS_Y],
+            [cx, busY - 1],
+            [cx, busY],
+            [0, busY],
             [0, slot.y - DROP - 1],
             [slot.center, slot.y - DROP - 1],
             [slot.center, slot.y - 1],
@@ -290,11 +305,12 @@ function layout(
   agents: readonly FlowAgent[],
   width: number,
   height: number,
+  busY: number,
 ): { slots: Slot[]; hidden: number; bottom: number } {
   const cx = Math.floor(width / 2);
   const fit = Math.max(1, Math.floor((width - 2 + GAP) / (MIN_CARD + GAP)));
   const perRow = Math.max(1, Math.min(agents.length, fit));
-  const maxRows = Math.max(1, Math.floor((height - BUS_Y - 1) / ROW_H));
+  const maxRows = Math.max(1, Math.floor((height - busY - 1) / ROW_H));
   const rows = Math.min(Math.ceil(agents.length / perRow), maxRows);
   const shown = agents.slice(0, rows * perRow);
   const minX = rows > 1 ? 2 : 0;
@@ -304,13 +320,13 @@ function layout(
     const row = shown.slice(r * perRow, (r + 1) * perRow);
     const rowW = row.length * w + (row.length - 1) * GAP;
     const startX = Math.max(minX, Math.min(cx - Math.floor(rowW / 2), width - rowW));
-    const y = BUS_Y + r * ROW_H + DROP + 1;
+    const y = busY + r * ROW_H + DROP + 1;
     row.forEach((agent, i) => {
       const x = startX + i * (w + GAP);
       slots.push({ agent, row: r, x, y, w, center: x + Math.floor(w / 2) });
     });
   }
-  return { slots, hidden: agents.length - shown.length, bottom: BUS_Y + rows * ROW_H - 1 };
+  return { slots, hidden: agents.length - shown.length, bottom: busY + rows * ROW_H - 1 };
 }
 
 // ── Lines and traffic ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -477,13 +493,14 @@ function bridgeNode(
   canvas: Canvas,
   cx: number,
   width: number,
+  bridgeH: number,
   model: FlowModel,
   frame: number,
   traffic: boolean,
 ): void {
-  const w = Math.min(58, width - 2);
+  const w = Math.min(68, width - 2);
   const x = cx - Math.floor(w / 2);
-  canvas.box(x, BRIDGE_Y, w, BRIDGE_H, s(PALETTE.bridge));
+  canvas.box(x, BRIDGE_Y, w, bridgeH, s(PALETTE.bridge));
   const glyph = traffic && Math.floor(frame / 4) % 2 === 1 ? "⇆" : "⇄";
   centered(
     canvas,
@@ -509,27 +526,72 @@ function bridgeNode(
       { text: ` ${label}`, style: s(PALETTE.muted) },
     ]);
   centered(canvas, cx, BRIDGE_Y + 2, countSpans, w - 4);
-  const meters = model.pools.flatMap((pool, i) => [...(i > 0 ? [{ text: "   " }] : []), ...meter(pool)]);
-  centered(
-    canvas,
-    cx,
-    BRIDGE_Y + 3,
-    meters.length > 0 ? meters : [{ text: "quota: not read yet", style: s(PALETTE.faint) }],
-    w - 4,
-  );
+  if (model.pools.length === 0) {
+    centered(canvas, cx, BRIDGE_Y + 3, [{ text: "quota: not read yet", style: s(PALETTE.faint) }], w - 4);
+    return;
+  }
+  const inner = w - 4;
+  const cells = inner >= 54 ? 6 : 4;
+  const showReset = inner >= 52;
+  model.pools.forEach((pool, i) => {
+    centered(canvas, cx, BRIDGE_Y + 3 + i, poolMeters(pool, model.now, cells, showReset), inner);
+  });
 }
 
-/** "Gemini ▰▰▰▱▱▱ 42%": the share of a pool's weekly limit that is left. */
-function meter(pool: FlowPool): Span[] {
-  const cells = 6;
-  const pct = pool.weeklyPct;
+function poolLabel(name: string): string {
+  return name.replace(/ models?$/i, "").replace(/Claude and GPT/i, "Claude/GPT");
+}
+
+function formatResetCountdown(resetsAt: string | undefined, now: number): string | undefined {
+  if (!resetsAt) return undefined;
+  const diffSec = Math.round((Date.parse(resetsAt) - now) / 1000);
+  if (!Number.isFinite(diffSec) || diffSec <= 0) return undefined;
+  if (diffSec < 3600) return `${Math.ceil(diffSec / 60)}m`;
+  if (diffSec < 86_400) {
+    const h = Math.floor(diffSec / 3600);
+    const m = Math.floor((diffSec % 3600) / 60);
+    return `${h}h${String(m).padStart(2, "0")}m`;
+  }
+  const d = Math.floor(diffSec / 86_400);
+  const h = Math.floor((diffSec % 86_400) / 3600);
+  return `${d}d${h}h`;
+}
+
+function windowMeter(
+  label: string,
+  pct: number | undefined,
+  resetsAt: string | undefined,
+  disabled: boolean,
+  now: number,
+  cells: number,
+  showReset: boolean,
+): Span[] {
+  if (disabled) {
+    return [
+      { text: `${label} `, style: s(PALETTE.muted) },
+      { text: "off", style: s(PALETTE.faint) },
+    ];
+  }
   const filled = pct === undefined ? 0 : Math.round((pct / 100) * cells);
-  const color = pool.exhausted ? PALETTE.bad : pct !== undefined && pct < 25 ? PALETTE.warn : PALETTE.bridge;
+  const exhausted = pct !== undefined && pct <= 0;
+  const color = exhausted ? PALETTE.bad : pct !== undefined && pct < 25 ? PALETTE.warn : PALETTE.bridge;
+  const countdown = showReset && pct !== undefined && pct < 100 ? formatResetCountdown(resetsAt, now) : undefined;
   return [
-    { text: `${pool.name.replace(/ models?$/i, "")} `, style: s(PALETTE.muted) },
+    { text: `${label} `, style: s(PALETTE.muted) },
     { text: "▰".repeat(filled), style: s(color) },
     { text: "▱".repeat(cells - filled), style: s(PALETTE.quiet) },
-    { text: ` ${pct !== undefined ? `${pct}%` : "?"}`, style: s(pool.exhausted ? PALETTE.bad : PALETTE.text) },
+    { text: ` ${pct !== undefined ? `${pct}%` : "?"}`, style: s(exhausted ? PALETTE.bad : PALETTE.text) },
+    ...(countdown ? [{ text: ` (${countdown})`, style: s(PALETTE.faint) }] : []),
+  ];
+}
+
+/** "Gemini  5h ▰▰▰▰▱▱ 70% (4h49m) · 7d ▰▰▰▰▰▱ 92%": both rolling 5-hour and 7-day quota limits. */
+function poolMeters(pool: FlowPool, now: number, cells: number, showReset: boolean): Span[] {
+  return [
+    { text: `${poolLabel(pool.name)}  `, style: s(pool.exhausted ? PALETTE.bad : PALETTE.text, { bold: true }) },
+    ...windowMeter("5h", pool.fiveHourPct, pool.fiveHourResetsAt, pool.fiveHourDisabled, now, cells, showReset),
+    { text: " · ", style: s(PALETTE.quiet) },
+    ...windowMeter("7d", pool.weeklyPct, pool.weeklyResetsAt, false, now, cells, showReset),
   ];
 }
 
@@ -658,11 +720,15 @@ function card(canvas: Canvas, slot: Slot, frame: number): void {
       : [{ text: "no tokens yet", style: unit }],
     inner,
   );
-  const facts = [
-    `${agent.steps} steps`,
-    `${agent.toolCalls} tools`,
-    agent.quotaPct !== undefined ? `${agent.quotaPct}% of the week` : undefined,
-  ].filter(Boolean);
+  const quotaFact =
+    agent.fiveHourPct !== undefined && agent.quotaPct !== undefined
+      ? `5h ${agent.fiveHourPct}% · 7d ${agent.quotaPct}%`
+      : agent.quotaPct !== undefined
+        ? `${agent.quotaPct}% of the week`
+        : agent.fiveHourPct !== undefined
+          ? `${agent.fiveHourPct}% of 5h`
+          : undefined;
+  const facts = [`${agent.steps} steps`, `${agent.toolCalls} tools`, quotaFact].filter(Boolean);
   canvas.text(x + 2, y + 5, facts.join(" · "), unit, inner);
 
   if (agent.phase === "working") scanner(canvas, x, y + CARD_H - 1, w, frame);

@@ -38,7 +38,7 @@ src/
 │       ├── catalog.ts        which model family each alias means (vendor, family, fallbacks)
 │       ├── models.ts         `agy models` → the catalog's aliases (one generic matcher, no hardcoded ids)
 │       ├── events.ts         stream-json → normalised events (per-step usage); log compaction
-│       ├── quota.ts          `agy -p /usage` → quota pools mapped to the aliases
+│       ├── quota.ts          `agy usage --json` / `/usage` → quota pools mapped to the aliases
 │       └── policy.ts         the per-run permission policy (allow/deny rules, sandbox settings)
 ├── prompt/
 │   ├── brief.ts              the brief every agent receives
@@ -146,11 +146,11 @@ Two measurements, both written in the single finalize write:
   conversation it reports the conversation's running total (confirmed with CLI 1.5.19), which is kept as
   `outcome.conversationUsage` when it differs. Records written before 0.3 kept that running total; `relay-bridge stats`
   subtracts the parent's total from such a revision.
-- **Quota.** `readQuota()` asks `agy -p /usage --output-format json`, which answers locally without a model call, and
-  maps each pool to the aliases whose families its description lists. The task's pool is read before its first run
-  and after its last (`quota.atStart`, `quota.atFinish`), with the number of other tasks of that pool that ran in
-  between (`overlappingTasks`). The weekly window's difference is the task's share of a weekly limit when no other
-  task overlapped; when the window reset in between, nothing is claimed.
+- **Quota.** `readQuota()` asks `agy usage --json` (CLI 1.5.22+, falling back to `agy -p /usage --output-format json`),
+  which answers locally without a model call, and maps each pool to the aliases whose families its description lists.
+  The task's pool is read before its first run and after its last (`quota.atStart`, `quota.atFinish`), with the number of
+  other tasks of that pool that ran in between (`overlappingTasks`). Both the 5-hour and weekly window differences are
+  reported when no other task overlapped; when the window reset in between, nothing is claimed.
 
 ## Waiting for quota and resuming
 
