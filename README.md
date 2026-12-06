@@ -356,8 +356,9 @@ destructive git operations was verified with 1.5.15, and its word-syntax push ru
   Relay Bridge resumes the conversation and asks the agent to finish and report (twice at most) — an agent that really
   needs a denied command reports it as a blocker.
 - **Quota.** Runs use your plan's Antigravity quota; heavy parallel use can exhaust it. A task does not fail on it: it
-  waits as `queued` while its pool is empty (checked with `agy -p /usage`, no model call; `RELAY_BRIDGE_QUOTA_RECHECK_MS`,
-  default one minute) and, if the quota ran out mid-run, continues the same conversation with its work kept.
+  waits as `queued` while its pool is empty (checked with `agy usage --json` on CLI 1.5.22+ or `agy -p /usage`, no
+  model call; `RELAY_BRIDGE_QUOTA_RECHECK_MS`, default one minute) and, if the quota ran out mid-run, continues the same
+  conversation with its work kept. Live flow shows both the rolling 5-hour and 7-day quota limits.
 - **Read-only is enforced by the sandbox, not by Relay Bridge.** After a read-only task, Relay Bridge reports any
   change it sees in the repository (which may also come from you).
 

@@ -60,14 +60,15 @@ export function poolOf(
 }
 
 /**
- * The share of the pool's weekly limit used between the task's start and finish (0.07 = 7 %), and whether it is the
- * task's alone. Undefined when it cannot be told: no snapshots, no weekly window, or the window reset in between.
+ * The share of a pool's limit window (`weekly` or `5h`) used between the task's start and finish (0.07 = 7 %), and
+ * whether it is the task's alone. Undefined when it cannot be told: missing snapshots, disabled window, or reset.
  */
-export function weeklyShareUsed(
+export function windowShareUsed(
   quota: TaskQuota | undefined,
+  windowName: string,
 ): { readonly share: number; readonly alone: boolean } | undefined {
-  const start = quota?.atStart.find((w) => w.window === "weekly");
-  const finish = quota?.atFinish?.find((w) => w.window === "weekly");
+  const start = quota?.atStart.find((w) => w.window === windowName && !w.disabled);
+  const finish = quota?.atFinish?.find((w) => w.window === windowName && !w.disabled);
   if (start?.remainingFraction === undefined || finish?.remainingFraction === undefined) return undefined;
   if (start.resetsAt !== undefined && finish.resetsAt !== undefined && start.resetsAt !== finish.resetsAt) {
     // An untouched window has no reset time until the first use; anything else means the window started over
@@ -76,4 +77,16 @@ export function weeklyShareUsed(
   const share = start.remainingFraction - finish.remainingFraction;
   if (share < 0) return undefined;
   return { share, alone: quota?.overlappingTasks === 0 };
+}
+
+export function weeklyShareUsed(
+  quota: TaskQuota | undefined,
+): { readonly share: number; readonly alone: boolean } | undefined {
+  return windowShareUsed(quota, "weekly");
+}
+
+export function fiveHourShareUsed(
+  quota: TaskQuota | undefined,
+): { readonly share: number; readonly alone: boolean } | undefined {
+  return windowShareUsed(quota, "5h");
 }

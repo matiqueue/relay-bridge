@@ -319,13 +319,19 @@ export class AntigravityProvider implements AgentProvider {
     });
   }
 
-  /** `agy -p /usage` answers locally, without a model call and without using quota. */
+  /** `agy usage --json` (CLI 1.5.22+, falling back to `agy -p /usage`) answers locally with zero model calls. */
   async readQuota(): Promise<QuotaSnapshot | undefined> {
     try {
       const description = await this.describe();
-      const usage = await this.agy(["-p", "/usage", "--output-format", "json"], 30_000);
-      if (usage.exitCode !== 0) return undefined;
-      return parseUsage(usage.stdout, Object.values(description.aliases), new Date().toISOString());
+      const aliases = Object.values(description.aliases);
+      const usage = await this.agy(["usage", "--json"], 30_000);
+      if (usage.exitCode === 0) {
+        const parsed = parseUsage(usage.stdout, aliases, new Date().toISOString());
+        if (parsed) return parsed;
+      }
+      const legacy = await this.agy(["-p", "/usage", "--output-format", "json"], 30_000);
+      if (legacy.exitCode !== 0) return undefined;
+      return parseUsage(legacy.stdout, aliases, new Date().toISOString());
     } catch {
       return undefined;
     }

@@ -121,6 +121,7 @@ describe("MCP server", () => {
     expect(result.body.outcome.quota_used).toEqual({
       pool: "Gemini Models",
       weekly_limit_pct: 0,
+      five_hour_limit_pct: 0,
       shared_with_tasks: 0,
     });
 

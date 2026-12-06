@@ -65,10 +65,23 @@ export function resumeWarning(
   }
 }
 
-/** "Resets in 4h32m9s" in a quota error, as a time. */
+const RESET_PHRASE = /(?:resets|refresh(?:es)?)\s+in\s+([^\n.;]+)/i;
+const RESET_UNIT = /(\d+)\s*(days?|day|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)(?=\d|\s|,|$)/gi;
+
+/** "Resets in 4h32m9s" or "refresh in 4 hours, 49 minutes" in a quota message, as an ISO timestamp. */
 export function resetFromMessage(message: string, now: number): string | undefined {
-  const match = /resets in\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?/i.exec(message);
-  if (!match || (match[1] === undefined && match[2] === undefined && match[3] === undefined)) return undefined;
-  const seconds = Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0);
-  return new Date(now + seconds * 1000).toISOString();
+  const phrase = RESET_PHRASE.exec(message)?.[1];
+  if (!phrase) return undefined;
+  let seconds = 0;
+  let matched = false;
+  for (const [, raw, unit] of phrase.matchAll(RESET_UNIT)) {
+    const value = Number(raw);
+    const kind = (unit ?? "").toLowerCase()[0];
+    if (kind === "d") seconds += value * 86_400;
+    else if (kind === "h") seconds += value * 3600;
+    else if (kind === "m") seconds += value * 60;
+    else if (kind === "s") seconds += value;
+    matched = true;
+  }
+  return matched ? new Date(now + seconds * 1000).toISOString() : undefined;
 }
