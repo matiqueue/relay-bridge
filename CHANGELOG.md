@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2](https://github.com/matiqueue/relay-bridge/compare/relay-bridge-v0.3.1...relay-bridge-v0.3.2) (2026-12-06)
+
+
+### Features
+
+* **providers:** adapt quota reading and resets for agy 1.5.25 ([9370ba9](https://github.com/matiqueue/relay-bridge/commit/9370ba9b521d6450f4074c03e622bacf451f7de3))
+* **tui:** show 5h quota in live flow and polish start menu ([46c1b92](https://github.com/matiqueue/relay-bridge/commit/46c1b9294fe3ab7c957539dae5dcfaf91884fb7a))
+
 ## [0.3.1](https://github.com/matiqueue/relay-bridge/compare/relay-bridge-v0.3.0...relay-bridge-v0.3.1) (2026-12-01)
 
 
