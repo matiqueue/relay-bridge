@@ -97,11 +97,13 @@ describe.runIf(enabled)("Antigravity CLI (real account)", () => {
     // The original checkout is untouched
     expect(existsSync(path.join(repo, "greet.sh"))).toBe(false);
     expect(git(repo, "branch", "--show-current")).toBe("main");
-    // The effort chose the variant the CLI ran
+    // The default run starts the Orchestrator (Neon planner + Hydrogen executor) and records 5h + weekly quota
+    expect(done.orchestrator?.executor.alias).toBe("hydrogen");
+    expect(done.quota?.atStart.map((w) => w.window)).toEqual(expect.arrayContaining(["weekly", "5h"]));
     const init = readFileSync(store.paths(task.id).events, "utf8")
       .split("\n")
       .find((l) => l.includes('"event":"init"'));
-    expect(init).toContain('"model":"gemini-4-neon-medium"');
+    expect(init).toContain('"model":"gemini-pro-orchestrator-neon"');
   });
 
   it("continues the same conversation for a revision", async () => {
