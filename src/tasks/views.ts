@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { weeklyShareUsed } from "./cost.js";
+import { fiveHourShareUsed, weeklyShareUsed } from "./cost.js";
 import type { TaskStore } from "./store.js";
 import { isFinished, type TaskRecord } from "./types.js";
 
@@ -195,15 +195,18 @@ export async function resultView(record: TaskRecord, store: TaskStore, options: 
   return view;
 }
 
-/** The share of the pool's weekly limit the task used, when the provider reported its quota around the runs. */
+/** The share of the pool's limits (weekly and 5-hour) the task used, when the provider reported its quota around the runs. */
 function quotaUsedView(record: TaskRecord) {
-  const used = weeklyShareUsed(record.quota);
-  if (!record.quota || !used) return undefined;
+  const weekly = weeklyShareUsed(record.quota);
+  const fiveHour = fiveHourShareUsed(record.quota);
+  const ref = weekly ?? fiveHour;
+  if (!record.quota || !ref) return undefined;
   return {
     pool: record.quota.pool,
-    weekly_limit_pct: Math.round(used.share * 1000) / 10,
+    weekly_limit_pct: weekly ? Math.round(weekly.share * 1000) / 10 : undefined,
+    five_hour_limit_pct: fiveHour ? Math.round(fiveHour.share * 1000) / 10 : undefined,
     // Other tasks of the pool ran at the same time: their usage is in the share too
-    shared_with_tasks: used.alone ? 0 : (record.quota.overlappingTasks ?? undefined),
+    shared_with_tasks: ref.alone ? 0 : (record.quota.overlappingTasks ?? undefined),
   };
 }
 

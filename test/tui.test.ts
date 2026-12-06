@@ -116,7 +116,10 @@ const MODEL = flowModel(RECORDS, {
         name: "Gemini Models",
         models: [],
         aliases: [],
-        windows: [{ window: "weekly", remainingFraction: 0.42, resetsAt: undefined, disabled: false }],
+        windows: [
+          { window: "weekly", remainingFraction: 0.42, resetsAt: "2026-12-03T12:00:00.000Z", disabled: false },
+          { window: "5h", remainingFraction: 0.7, resetsAt: "2026-12-01T16:49:00.000Z", disabled: false },
+        ],
       },
     ],
   },
@@ -153,7 +156,17 @@ describe("flowModel", () => {
     expect(waiting).toMatchObject({ phase: "waiting", waitingFor: "Gemini Models", lead: { name: "Opus" } });
     expect(done).toMatchObject({ phase: "done", executor: undefined });
     expect(MODEL.counts).toMatchObject({ running: 1, waiting: 1, queued: 0 });
-    expect(MODEL.pools).toEqual([{ name: "Gemini Models", weeklyPct: 42, exhausted: false }]);
+    expect(MODEL.pools).toEqual([
+      {
+        name: "Gemini Models",
+        fiveHourPct: 70,
+        fiveHourResetsAt: "2026-12-01T16:49:00.000Z",
+        fiveHourDisabled: false,
+        weeklyPct: 42,
+        weeklyResetsAt: "2026-12-03T12:00:00.000Z",
+        exhausted: false,
+      },
+    ]);
   });
 });
 
@@ -253,10 +266,50 @@ describe("renderFlow", () => {
     const text = lines.map(stripAnsi).join("\n");
     expect(text).toContain("Claude Opus 5.5");
     expect(text).toContain("Relay Bridge 0.3.0");
+    expect(text).toContain("5h");
+    expect(text).toContain("7d");
     expect(text).toContain("◇ Neon high");
     expect(text).toContain("◆ Hydrogen high");
     expect(text).toContain("waiting for quota");
     expect(text).toContain("● Hydrogen low · alone");
+  });
+
+  it("shows both 5-hour and 7-day quota limits (and multiple pools) in the bridge box", () => {
+    const multiPool = flowModel([], {
+      now: NOW,
+      version: "0.3.0",
+      lead: "Claude Opus 5.5",
+      quota: {
+        takenAt: new Date(NOW).toISOString(),
+        pools: [
+          {
+            name: "Gemini Models",
+            models: [],
+            aliases: [],
+            windows: [
+              { window: "5h", remainingFraction: 0.7, resetsAt: "2026-12-01T16:49:00.000Z", disabled: false },
+              { window: "weekly", remainingFraction: 0.92, resetsAt: "2026-12-07T12:00:00.000Z", disabled: false },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            models: [],
+            aliases: [],
+            windows: [
+              { window: "5h", remainingFraction: 1, resetsAt: undefined, disabled: true },
+              { window: "weekly", remainingFraction: 1, resetsAt: undefined, disabled: false },
+            ],
+          },
+        ],
+      },
+    });
+    const rendered = renderFlow(multiPool, 100, 0).lines(false).join("\n");
+    expect(rendered).toContain("5h");
+    expect(rendered).toContain("70% (4h49m)");
+    expect(rendered).toContain("7d");
+    expect(rendered).toContain("92% (6d0h)");
+    expect(rendered).toContain("Claude/GPT");
+    expect(rendered).toContain("5h off");
   });
 
   it("animates what is running and stays still when nothing is", () => {
@@ -270,12 +323,29 @@ describe("renderFlow", () => {
 });
 
 describe("menu and statistics", () => {
-  it("renders the menu within the width", () => {
-    const lines = renderMenu(1, 80, "0.3.0", 0).lines(true);
-    expect(lines.every((line) => visibleWidth(line) <= 80)).toBe(true);
+  it.each([44, 80, 100])("renders the menu within %i columns", (width) => {
+    const lines = renderMenu(1, width, "0.3.0", 0, {
+      running: 2,
+      queued: 1,
+      totalTasks: 20,
+      fiveHourPct: 70,
+      weeklyPct: 92,
+    }).lines(true);
+    expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
     const text = lines.map(stripAnsi).join("\n");
     expect(text).toContain("Live flow");
     expect(text).toContain("▶ 2  Statistics");
+    expect(text).toContain("2 running");
+    expect(text).toContain("5h 70%");
+    expect(text).toContain("7d 92%");
+  });
+
+  it("renders the menu cleanly without live summary data", () => {
+    const lines = renderMenu(0, 90, "0.3.0", 0).lines(false);
+    expect(lines.every((line) => visibleWidth(line) <= 90)).toBe(true);
+    const text = lines.join("\n");
+    expect(text).toContain("▶ 1  Live flow");
+    expect(text).toContain("  2  Statistics");
   });
 
   it("colors the statistics with one accent and greys", () => {

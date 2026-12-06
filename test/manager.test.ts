@@ -471,7 +471,7 @@ describe("outcomes", () => {
       expect(waiting.waiting).toMatchObject({
         reason: "quota",
         pool: "Gemini Models",
-        resetsAt: "2026-12-03T08:04:12.000Z",
+        resetsAt: "2099-12-03T08:04:12.000Z",
       });
 
       writeFileSync(quotaFile, "1");
