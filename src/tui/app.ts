@@ -5,7 +5,7 @@ import type { TaskRecord } from "../tasks/types.js";
 import { paint, PALETTE } from "./ansi.js";
 import { flowModel, renderFlow } from "./flow.js";
 import { Screen, type Key } from "./screen.js";
-import { MENU, renderMenu, renderStats, windowForKey, type MenuChoice } from "./views.js";
+import { MENU, renderMenu, renderStats, windowForKey, type MenuChoice, type MenuSummary } from "./views.js";
 
 export interface AppOptions {
   readonly store: TaskStore;
@@ -82,8 +82,12 @@ export class RelayBridgeApp {
     if (key.ctrl && key.name === "c") return this.quit();
     if (this.page === "menu") {
       if (key.name === "q" || key.name === "escape") return this.quit();
-      if (key.name === "up" || key.name === "k") this.menuIndex = (this.menuIndex + MENU.length - 1) % MENU.length;
-      if (key.name === "down" || key.name === "j") this.menuIndex = (this.menuIndex + 1) % MENU.length;
+      if (key.name === "up" || key.name === "left" || key.name === "k") {
+        this.menuIndex = (this.menuIndex + MENU.length - 1) % MENU.length;
+      }
+      if (key.name === "down" || key.name === "right" || key.name === "j") {
+        this.menuIndex = (this.menuIndex + 1) % MENU.length;
+      }
       const jump = Number(key.sequence);
       if (jump >= 1 && jump <= MENU.length) this.menuIndex = jump - 1;
       if (key.name === "return" || (jump >= 1 && jump <= MENU.length)) this.page = MENU[this.menuIndex]!.id;
@@ -93,7 +97,15 @@ export class RelayBridgeApp {
       this.page = "menu";
       return this.render();
     }
+    if (this.page === "flow" && key.name === "s") {
+      this.page = "stats";
+      return this.render();
+    }
     if (this.page === "stats") {
+      if (key.name === "f") {
+        this.page = "flow";
+        return this.render();
+      }
       const tab = STAT_TABS.indexOf(this.statsView);
       if (key.name === "right" || key.name === "tab") this.statsView = STAT_TABS[(tab + 1) % STAT_TABS.length]!;
       if (key.name === "left") this.statsView = STAT_TABS[(tab + STAT_TABS.length - 1) % STAT_TABS.length]!;
@@ -106,12 +118,25 @@ export class RelayBridgeApp {
     }
   }
 
+  private menuSummary(): MenuSummary {
+    const geminiPool = this.quota?.pools.find((p) => /gemini/i.test(p.name)) ?? this.quota?.pools[0];
+    const fiveHour = geminiPool?.windows.find((w) => w.window === "5h" && !w.disabled);
+    const weekly = geminiPool?.windows.find((w) => w.window === "weekly" && !w.disabled);
+    return {
+      running: this.records.filter((r) => r.status === "running").length,
+      queued: this.records.filter((r) => r.status === "queued").length,
+      totalTasks: this.records.length,
+      fiveHourPct: fiveHour?.remainingFraction !== undefined ? Math.round(fiveHour.remainingFraction * 100) : undefined,
+      weeklyPct: weekly?.remainingFraction !== undefined ? Math.round(weekly.remainingFraction * 100) : undefined,
+    };
+  }
+
   private render(): void {
     const { columns: width, rows: height } = this.screen;
     const color = this.options.color;
     let lines: string[];
     if (this.page === "menu") {
-      lines = renderMenu(this.menuIndex, width, this.options.version, this.frame).lines(color);
+      lines = renderMenu(this.menuIndex, width, this.options.version, this.frame, this.menuSummary()).lines(color);
     } else if (this.page === "flow") {
       const model = flowModel(this.records, {
         now: Date.now(),
@@ -119,7 +144,7 @@ export class RelayBridgeApp {
         version: this.options.version,
         lead: this.options.lead,
       });
-      const title = paint(" Live flow ", { fg: PALETTE.text, bold: true }, color);
+      const title = paint(" ⇄ Live flow ", { fg: PALETTE.text, bold: true }, color);
       lines = [title, ...renderFlow(model, width, this.frame, height - 2).lines(color)];
     } else {
       const stats = computeStats(this.records, { window: this.statsWindow });
@@ -130,8 +155,8 @@ export class RelayBridgeApp {
       this.page === "menu"
         ? ""
         : this.page === "flow"
-          ? `q back · updated ${this.refreshedAt.toLocaleTimeString()} · ${this.records.filter((r) => r.status === "running").length} running`
-          : "q back · ←/→ view · t today · w 7 days · a all time · ↑/↓ scroll";
+          ? `q menu · s stats · updated ${this.refreshedAt.toLocaleTimeString()} · ${this.records.filter((r) => r.status === "running").length} running`
+          : "q menu · f flow · ←/→ view · t today · w 7 days · a all time · ↑/↓ scroll";
     const body = lines.slice(0, Math.max(1, height - 1));
     while (body.length < height - 1) body.push("");
     this.screen.draw([...body, paint(footer, { fg: PALETTE.faint }, color)]);
