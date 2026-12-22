@@ -4,26 +4,26 @@ The tool contracts behind the [skill](SKILL.md). Tool names in Claude Code are `
 
 ## `delegate_task`
 
-| Parameter               | Default                  | Meaning                                                                                                                                    |
-| ----------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `task`                  | required                 | the self-contained task text (20 to 100 000 characters)                                                                                    |
-| `working_directory`     | required                 | absolute path of the repository (or directory) the task is about                                                                           |
-| `execution_mode`        | required                 | `modify` (isolated worktree) or `read_only` (analysis, repository mounted read-only)                                                       |
-| `model`                 | `neon`                   | the Orchestrator's planner (`neon`, `carbon`, `opus`), or the model that runs alone with `executor: "none"` (`hydrogen`, `neon`, `carbon`) |
-| `effort`                | `medium`                 | the planner's or single model's effort: `low`, `medium`, `high`, `xhigh`, `max` — must be supported by it                                  |
-| `executor`              | `hydrogen` for a planner | the Orchestrator's executor: `hydrogen`, `neon` or `sonnet`; `none` runs `model` alone (the default for `hydrogen`)                        |
-| `executor_effort`       | `high`                   | the executor's effort — must be supported by it                                                                                            |
-| `title`                 | from the task            | a short title for listings                                                                                                                 |
-| `isolation`             | `worktree`               | `modify` only: `worktree`, or `in_place` on a clean tree                                                                                   |
-| `branch`                | `relay/<task-id>-<slug>` | `modify` only: the new task branch, following the repository's convention                                                                  |
-| `base_ref`              | current branch           | `modify` only: branch, tag or commit to start from                                                                                         |
-| `reference_directories` | none                     | absolute paths the agent may read, never write (up to 10)                                                                                  |
-| `commit`                | `true`                   | `modify` only: let the agent commit                                                                                                        |
-| `push`                  | `false`                  | `modify` only: let the agent push the task branch                                                                                          |
-| `open_pull_request`     | `false`                  | `modify` only, needs `push`: a draft pull request                                                                                          |
-| `pull_request_base`     | `base_ref`               | the pull request's base branch                                                                                                             |
-| `timeout_minutes`       | `60`                     | hard limit (up to the server's maximum, 360 by default)                                                                                    |
-| `provider`              | `antigravity`            | the agent provider; only Antigravity today                                                                                                 |
+| Parameter               | Default                  | Meaning                                                                                                                                              |
+| ----------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task`                  | required                 | the self-contained task text (20 to 100 000 characters)                                                                                              |
+| `working_directory`     | required                 | absolute path of the repository (or directory) the task is about                                                                                     |
+| `execution_mode`        | required                 | `modify` (isolated worktree) or `read_only` (analysis, repository mounted read-only)                                                                 |
+| `model`                 | `neon`                   | the Orchestrator's planner (`neon`, `carbon`, `opus`), or the model that runs alone with `executor: "none"` (`helium`, `hydrogen`, `neon`, `carbon`) |
+| `effort`                | `medium`                 | the planner's or single model's effort: `low`, `medium`, `high`, `xhigh`, `max` — must be supported by it                                            |
+| `executor`              | `helium` for a planner   | the Orchestrator's executor: `helium`, `hydrogen`, `neon` or `sonnet`; `none` runs `model` alone (the default for `helium` and `hydrogen`)           |
+| `executor_effort`       | `high`                   | the executor's effort — must be supported by it                                                                                                      |
+| `title`                 | from the task            | a short title for listings                                                                                                                           |
+| `isolation`             | `worktree`               | `modify` only: `worktree`, or `in_place` on a clean tree                                                                                             |
+| `branch`                | `relay/<task-id>-<slug>` | `modify` only: the new task branch, following the repository's convention                                                                            |
+| `base_ref`              | current branch           | `modify` only: branch, tag or commit to start from                                                                                                   |
+| `reference_directories` | none                     | absolute paths the agent may read, never write (up to 10)                                                                                            |
+| `commit`                | `true`                   | `modify` only: let the agent commit                                                                                                                  |
+| `push`                  | `false`                  | `modify` only: let the agent push the task branch                                                                                                    |
+| `open_pull_request`     | `false`                  | `modify` only, needs `push`: a draft pull request                                                                                                    |
+| `pull_request_base`     | `base_ref`               | the pull request's base branch                                                                                                                       |
+| `timeout_minutes`       | `60`                     | hard limit (up to the server's maximum, 360 by default)                                                                                              |
+| `provider`              | `antigravity`            | the agent provider; only Antigravity today                                                                                                           |
 
 A read-only analysis of another repository:
 
@@ -93,9 +93,9 @@ on the retired `argon`.
 
 ## Other tools
 
-- `list_available_models` — `{"refresh": true}` to bypass the cache. Returns every alias (`hydrogen`, `neon`, `carbon`,
-  `opus`, `sonnet`) with its `roles` (`single`, `planner`, `executor`), vendor, real ids, confirmed efforts and
-  availability, the `orchestrator` (its variants and the default pair), plus `guidance` on when to use each.
+- `list_available_models` — `{"refresh": true}` to bypass the cache. Returns every alias (`helium`, `hydrogen`, `neon`,
+  `carbon`, `opus`, `sonnet`) with its `roles` (`single`, `planner`, `executor`), vendor, real ids, confirmed efforts
+  and availability, the `orchestrator` (its variants and the default pair), plus `guidance` on when to use each.
 - `list_agent_tasks` — `{"status": ["running", "queued"], "limit": 20}`.
 - `cancel_agent_task` — `{"task_id": "…"}`; keeps the worktree.
 - `cleanup_task_worktree` — `{"task_id": "…"}`; refuses a worktree with uncommitted changes, keeps the branch.

@@ -40,7 +40,7 @@ export function chooseModels(
   if (!chosen && !playsRole(model, "single")) {
     throw new RelayError(
       "INVALID_INPUT",
-      `"${model}" only runs as the Orchestrator's planner: standalone Claude models draw on Antigravity's small Claude pool. Give it an executor (hydrogen, neon or sonnet).`,
+      `"${model}" only runs as the Orchestrator's planner: standalone Claude models draw on Antigravity's small Claude pool. Give it an executor (helium, hydrogen, neon or sonnet).`,
       { model },
     );
   }

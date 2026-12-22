@@ -1,6 +1,6 @@
 ---
 name: relay-bridge
-description: Delegate real repository work to Gemini through the Relay Bridge MCP tools (delegate_task, check_agent_status, get_agent_result, request_task_revision). Covers when to delegate, choosing the Orchestrator's planner (neon by default, carbon, opus) and executor (hydrogen by default, neon, sonnet) or a single model, and their efforts, writing a self-contained task, working_directory, read-only analysis of other repositories, task branches, push and draft pull requests, parallel tasks, reviewing the verified result and integrating it. Use whenever you plan, split or start coding, testing, refactoring, migration, documentation, configuration-analysis or review work in a local git repository that another agent could do on its own, and whenever the user mentions Relay Bridge, Gemini, Antigravity, delegating or offloading work.
+description: Delegate real repository work to Gemini through the Relay Bridge MCP tools (delegate_task, check_agent_status, get_agent_result, request_task_revision). Covers when to delegate, choosing the Orchestrator's planner (neon by default, carbon, opus) and executor (helium by default, hydrogen, neon, sonnet) or a single model, and their efforts, writing a self-contained task, working_directory, read-only analysis of other repositories, task branches, push and draft pull requests, parallel tasks, reviewing the verified result and integrating it. Use whenever you plan, split or start coding, testing, refactoring, migration, documentation, configuration-analysis or review work in a local git repository that another agent could do on its own, and whenever the user mentions Relay Bridge, Gemini, Antigravity, delegating or offloading work.
 allowed-tools: mcp__relay-bridge__list_available_models mcp__relay-bridge__list_agent_tasks mcp__relay-bridge__check_agent_status mcp__relay-bridge__get_agent_result
 ---
 
@@ -45,45 +45,49 @@ provider.
 
 By default a task runs Antigravity's **Orchestrator**: a **planner** plans, makes the design decisions and reviews the
 result, and an **executor** searches, edits, builds and tests, in one conversation. Without a choice it is
-**planner `neon` + executor `hydrogen`**. `model` names the planner, `executor` the executor; `executor: "none"` runs
+**planner `neon` + executor `helium`**. `model` names the planner, `executor` the executor; `executor: "none"` runs
 `model` alone.
 
-| Alias      | Model             | Roles                                | Good for                                                   |
-| ---------- | ----------------- | ------------------------------------ | ---------------------------------------------------------- |
-| `neon`     | Gemini 4 Neon     | **default planner**, executor, alone | everyday complex work and standard coding                  |
-| `carbon`   | Gemini 4 Carbon   | planner, alone                       | the hardest problems: deep reasoning, architecture, review |
-| `opus`     | Claude Opus 5.5   | planner only                         | hard planning and review from another vendor               |
-| `hydrogen` | Gemini 4 Hydrogen | **default executor**, alone          | fast, routine, low-latency work                            |
-| `sonnet`   | Claude Sonnet 5.5 | executor only                        | careful implementation from another vendor                 |
+| Alias      | Model             | Roles                                | Good for                                                        |
+| ---------- | ----------------- | ------------------------------------ | --------------------------------------------------------------- |
+| `neon`     | Gemini 4 Neon     | **default planner**, executor, alone | everyday complex work and standard coding                       |
+| `carbon`   | Gemini 4 Carbon   | planner, alone                       | the hardest problems: deep reasoning, architecture, review      |
+| `opus`     | Claude Opus 5.5   | planner only                         | hard planning and review from another vendor                    |
+| `helium`   | Gemini Helium     | **default executor**, alone          | fast, focused execution and routine work (Hydrogen's successor) |
+| `hydrogen` | Gemini 4 Hydrogen | executor, alone                      | the previous fast model: prefer `helium`                        |
+| `sonnet`   | Claude Sonnet 5.5 | executor only                        | careful implementation from another vendor                      |
 
 Claude models (`opus`, `sonnet`) only ever run as Orchestrator roles: there they draw on the Gemini quota, while a
 standalone Claude model would draw on Antigravity's very small Claude pool. Relay Bridge never chooses them for you and
 never switches between Gemini and Claude on its own.
 
-| Task                                                         | Start with                                                         |
-| ------------------------------------------------------------ | ------------------------------------------------------------------ |
-| Quick lookup, rename, version bump, a fix with a known cause | `model: hydrogen` (alone), `low`/`medium`                          |
-| Mechanical change with a clear recipe across many files      | planner `neon` `medium` + executor `hydrogen`                      |
-| Typical development: features, tests, refactors, bugs        | planner `neon` `medium`/`high` + executor `hydrogen` (the default) |
-| Harder implementation, many files, subtle edge cases         | planner `neon` `high` + executor `neon`                            |
-| Complex bug, deep reasoning, architecture                    | planner `carbon` `high` + executor `neon`                          |
-| Demanding review or a second vendor's view                   | planner `opus` `high` + executor `neon` or `sonnet`                |
-| Read-only analysis that must reason, not edit                | `model: carbon` (alone) or `neon` alone                            |
+| Task                                                               | Start with                                                       |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| Quick question about a codebase, rename, version bump, known fix   | `model: helium` (alone), `medium`                                |
+| Mechanical change with a clear recipe across many files            | planner `neon` `medium` + executor `helium`                      |
+| Typical development: features, tests, refactors, bugs              | planner `neon` `medium`/`high` + executor `helium` (the default) |
+| Intricate but well-specified implementation across many files      | planner `neon` `high` + executor `helium` `xhigh`                |
+| Implementation that needs its own decisions or repo-wide debugging | planner `neon` `high` + executor `neon`                          |
+| Complex bug, deep reasoning, architecture, security                | planner `carbon` `high` + executor `neon`                        |
+| Demanding review or a second vendor's view                         | planner `opus` `high` + executor `neon` or `sonnet`              |
+| Read-only analysis that must reason, not edit                      | `neon` alone `high`, or `carbon` alone for the deepest           |
 
 How to choose:
 
-- **Keep the default pair for most work.** A strong planner with a fast executor gives high quality for fewer tokens.
+- **Keep the default pair for most work.** A strong planner with a fast executor gives high quality for fewer tokens:
+  the executor does most of the token-heavy work, and Helium matches Hydrogen at `high` with far fewer tokens.
   Raise the planner (`carbon`, `opus`, a higher `effort`) when the task needs better decisions, and the executor
-  (`neon`, `sonnet`, `executor_effort`) when the implementation itself is intricate.
-- **Run one model alone (`executor: "none"`)** for quick, routine work (`hydrogen`) or analysis where a hand-off adds
-  nothing.
+  (`executor_effort: "xhigh"`, then `neon` or `sonnet`) when the implementation itself is intricate.
+- **Run one model alone (`executor: "none"`)** for quick, routine work (`helium`) or analysis where a hand-off adds
+  nothing. Helium's `medium` is stronger than Hydrogen's.
 - **Efforts are per role:** `effort` is the planner's (or the single model's), `executor_effort` the executor's
   (default `high`). Efforts differ per model (`carbon`, `opus` and `sonnet` have no `xhigh` on current accounts);
   `list_available_models` is the truth.
-- **Escalate instead of over-provisioning:** revise on a stronger planner or executor when the result shows the task
-  needed it (`request_task_revision` can switch both).
+- **Escalate one step at a time instead of over-provisioning:** executor `helium` `high` → `helium` `xhigh` → `neon`;
+  planner `neon` `medium` → `high` → `xhigh` → `carbon` `high` (or `opus` `high`). Revise on the next step when the
+  result shows the task needed it (`request_task_revision` can switch both); `carbon` and `xhigh` cost the most quota.
 - **A split often mixes roles:** a `carbon` read-only analysis that plans the change, default-pair tasks that implement
-  it, `hydrogen` alone for the mechanical follow-ups.
+  it, `helium` alone for the mechanical follow-ups. Independent tasks can run in parallel (see below).
 - Missing Gemini single models may fall back to another Gemini model (with a warning); Orchestrator roles never fall
   back. **`argon` is retired**: a task recorded on Argon can still be read; to revise it, pass `model` explicitly.
 
@@ -152,9 +156,10 @@ the worktree, go through `review_checklist`, and judge the change against the ar
 `request_task_revision` with the finished `task_id` and specific instructions: what to change, why, how to verify. It
 continues on the same branch and worktree with new commits, usually in the same conversation. It keeps the planner,
 the executor and both efforts unless you switch them (`model`, `effort`, `executor`, `executor_effort`) — for example
-planner `carbon` when the default pair is stuck on a hard problem, or `executor: "neon"` when Hydrogen's implementation
-needed more care. A new `model` takes its default executor unless you name one. A task that ran on the retired `argon`
-needs an explicit `model` here.
+planner `carbon` when the default pair is stuck on a hard problem, or `executor: "neon"` when Helium's implementation
+needed more care. A new `model` takes its default executor unless you name one. A switched model does not inherit the
+previous one's reasoning: say in the instructions what is done, what failed and which decisions stand. A task that ran
+on the retired `argon` needs an explicit `model` here.
 
 ## Parallel tasks
 

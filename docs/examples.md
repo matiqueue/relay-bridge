@@ -15,13 +15,14 @@ effort levels each one supports:
 {}
 ```
 
-The response lists `hydrogen` (fast, routine work), `neon` (default executor) and `carbon` (hardest problems) with
-their resolved `model_id` values and confirmed `efforts` (for example `["low", "medium", "high", "xhigh"]` for
-`hydrogen` and `neon`, and `["low", "medium", "high"]` for `carbon`), plus `guidance` on when to use each. Pass
-`"refresh": true` only if the account's plan changed recently.
+The response lists every alias with its roles — `helium` (default executor, fast routine work alone), `hydrogen` (the
+previous fast model), `neon` (default planner, everyday work), `carbon` (hardest problems), `opus` (planner only) and
+`sonnet` (executor only) — with their resolved `model_id` values and confirmed `efforts` (for example `["low", "medium",
+"high", "xhigh"]` for `helium`, `hydrogen` and `neon`, and `["low", "medium", "high"]` for `carbon`), plus `guidance` on
+when to use each. Pass `"refresh": true` only if the account's plan changed recently.
 
 This walkthrough uses `neon` throughout: comparing tooling and porting it is everyday work. A purely mechanical
-follow-up (say, bumping the Node version in the new CI matrix) would go to `hydrogen` at `low`; an architecture
+follow-up (say, bumping the Node version in the new CI matrix) would go to `helium` alone at `medium`; an architecture
 question the comparison raised (say, how to split the CI into reusable workflows for many repositories) would go to
 `carbon` at `high`.
 

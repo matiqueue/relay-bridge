@@ -189,7 +189,7 @@ Time windows (default: all):
   --days <n>         Alias for <n>d
 
 Filters (combine freely, comma-separated values supported):
-  -m, --model <list>   Filter by model alias or Orchestrator pair (e.g. neon,hydrogen or neon+hydrogen)
+  -m, --model <list>   Filter by model alias or Orchestrator pair (e.g. neon,helium or neon+helium)
   -s, --status <list>  Filter by status (e.g. failed,timed_out or running,queued)
   -e, --effort <list>  Filter by effort (low, medium, high, xhigh, max)
   --mode <list>        Filter by mode (modify, read_only)

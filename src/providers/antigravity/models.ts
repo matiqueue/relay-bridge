@@ -18,8 +18,9 @@ import {
  * Model discovery for the Antigravity CLI. Nothing here hardcodes a model identifier or a family: `agy models` lists
  * the account's models as "<id>\t<label>", and an alias is matched by the vendor and family of its catalog entry
  * (catalog.ts), in the id or the label, whichever order the vendor writes them in: "gemini-4-neon-high" /
- * "Gemini 4 Neon (High)", "claude-sonnet-5-5-high" / "Claude Sonnet 5.5 (High)". When the account has several
- * generations of a family, the newest one is used. Orchestrator variants ("Orchestrator (Neon)", "Orchestrator
+ * "Gemini 4 Neon (High)", "claude-sonnet-5-5-high" / "Claude Sonnet 5.5 (High)", or without a version at all:
+ * "gemini-helium-high" / "Gemini Helium (High)". When the account has several generations of a family, the newest
+ * one is used (a versioned generation is newer than an unversioned one). Orchestrator variants ("Orchestrator (Neon)", "Orchestrator
  * (Carbon)") never match a family: they are found by `resolveOrchestrator`. Families without an alias (Argon, Flash,
  * GPT-OSS) are never used.
  */
@@ -61,7 +62,8 @@ interface Candidate extends ModelVariant {
 
 /**
  * The id and the label of one family. Both have the same groups: 1 the version when it comes before the family
- * name (Gemini), 2 the version when it comes after it (Claude), 3 the effort.
+ * name (Gemini 4), 2 the version when it comes after it (Claude), 3 the effort. Neither version group takes part for
+ * a family without a version (Gemini Helium).
  */
 interface FamilyPatterns {
   readonly id: RegExp;
@@ -80,9 +82,15 @@ function familyPatterns({ vendor, family }: ModelFamily): FamilyPatterns {
   const v = escapeRegExp(vendor);
   const f = escapeRegExp(family);
   return {
-    id: new RegExp(`^${v}-(?:(${ID_VERSION})-${f}|${f}-(${ID_VERSION}))-(${EFFORTS.join("|")})$`, "i"),
-    label: new RegExp(`^${v}\\s+(?:(${LABEL_VERSION})\\s+${f}|${f}\\s+(${LABEL_VERSION}))\\s*\\(([^)]+)\\)$`, "i"),
+    id: new RegExp(`^${v}-(?:(${ID_VERSION})-${f}|${f}(?:-(${ID_VERSION}))?)-(${EFFORTS.join("|")})$`, "i"),
+    label: new RegExp(`^${v}\\s+(?:(${LABEL_VERSION})\\s+${f}|${f}(?:\\s+(${LABEL_VERSION}))?)\\s*\\(([^)]+)\\)$`, "i"),
   };
+}
+
+function familyLabel(spec: ModelFamily, match: RegExpExecArray, versionLabel: string): string {
+  if (match[1] !== undefined) return `${spec.vendor} ${versionLabel} ${spec.family}`;
+  if (match[2] !== undefined) return `${spec.vendor} ${spec.family} ${versionLabel}`;
+  return `${spec.vendor} ${spec.family}`;
 }
 
 function parseCandidate(model: ListedModel, spec: ModelFamily, patterns: FamilyPatterns): Candidate | undefined {
@@ -90,19 +98,16 @@ function parseCandidate(model: ListedModel, spec: ModelFamily, patterns: FamilyP
   const match = patterns.id.exec(model.id) ?? patterns.label.exec(model.label);
   if (!match) return undefined;
   const effort = EFFORT_BY_LABEL[(match[3] ?? "").toLowerCase()];
+  if (!effort) return undefined;
   const versionText = match[1] ?? match[2];
-  if (!effort || versionText === undefined) return undefined;
-  const version = versionText.split(/[.-]/).map(Number);
-  const versionLabel = version.join(".");
+  // A family without a version is one generation; any versioned generation of it counts as newer
+  const version = versionText === undefined ? [] : versionText.split(/[.-]/).map(Number);
   return {
     modelId: model.id,
     label: model.label,
     effort,
     version,
-    familyLabel:
-      match[1] !== undefined
-        ? `${spec.vendor} ${versionLabel} ${spec.family}`
-        : `${spec.vendor} ${spec.family} ${versionLabel}`,
+    familyLabel: familyLabel(spec, match, version.join(".")),
   };
 }
 

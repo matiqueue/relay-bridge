@@ -47,7 +47,7 @@ describe("MCP server", () => {
       expect.arrayContaining(["task", "working_directory", "execution_mode"]),
     );
     expect(client.getInstructions()).toMatch(
-      /Orchestrator.*"neon" by default.*"carbon".*"opus".*"hydrogen" by default.*"sonnet"/,
+      /Orchestrator.*"neon" by default.*"carbon".*"opus".*"helium" by default.*"hydrogen".*"sonnet"/,
     );
     expect(client.getInstructions()).toMatch(/"executor": "none" runs one model alone/);
     expect(delegate?.inputSchema.properties).toHaveProperty("executor");
@@ -67,20 +67,23 @@ describe("MCP server", () => {
       variants: { model_id: string }[];
     }[];
     expect(models.map((m) => [m.alias, m.roles, m.vendor, m.available, m.efforts])).toEqual([
+      ["helium", ["single", "executor"], "Gemini", true, ["low", "medium", "high", "xhigh"]],
       ["hydrogen", ["single", "executor"], "Gemini", true, ["low", "medium", "high", "xhigh"]],
       ["neon", ["single", "planner", "executor"], "Gemini", true, ["low", "medium", "high", "xhigh"]],
       ["carbon", ["single", "planner"], "Gemini", true, ["low", "medium", "high"]],
       ["opus", ["planner"], "Claude", true, ["low", "medium", "high"]],
       ["sonnet", ["executor"], "Claude", true, ["low", "medium", "high"]],
     ]);
-    expect(models[1]?.variants.map((v) => v.model_id)).toContain("gemini-4-neon-xhigh");
+    expect(models[0]?.variants.map((v) => v.model_id)).toContain("gemini-helium-high");
+    expect(models[2]?.variants.map((v) => v.model_id)).toContain("gemini-4-neon-xhigh");
     expect(models.flatMap((m) => m.variants.map((v) => v.model_id)).some((id) => id.includes("argon"))).toBe(false);
     expect(body.providers[0].orchestrator).toMatchObject({
       available: true,
       variants: [{ label: "Orchestrator (Neon)" }, { label: "Orchestrator (Carbon)" }],
-      default: { model: "neon", executor: "hydrogen", executor_effort: "high" },
+      default: { model: "neon", executor: "helium", executor_effort: "high" },
     });
     expect(Object.keys(body.guidance as object)).toEqual([
+      "helium",
       "hydrogen",
       "neon",
       "carbon",
@@ -196,7 +199,7 @@ describe("MCP server", () => {
     })) as CallToolResult;
     expect(result.isError).toBe(true);
     const first = result.content[0];
-    expect(first?.type === "text" ? first.text : "").toMatch(/hydrogen.*neon.*carbon/s);
+    expect(first?.type === "text" ? first.text : "").toMatch(/helium.*hydrogen.*neon.*carbon/s);
   });
 
   it("cancels through the tool", async () => {

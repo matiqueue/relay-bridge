@@ -42,7 +42,7 @@ describe.runIf(enabled)("Antigravity CLI (real account)", () => {
     await cleanupAll();
   });
 
-  it("discovers Hydrogen, Neon and Carbon and their effort levels from the account", async () => {
+  it("discovers every alias, Helium included, and its effort levels from the account", async () => {
     const description = await provider.describe({ refresh: true });
     expect(description.cliVersion).toMatch(/\d+\.\d+/);
     for (const alias of MODEL_ALIASES) {
@@ -97,8 +97,8 @@ describe.runIf(enabled)("Antigravity CLI (real account)", () => {
     // The original checkout is untouched
     expect(existsSync(path.join(repo, "greet.sh"))).toBe(false);
     expect(git(repo, "branch", "--show-current")).toBe("main");
-    // The default run starts the Orchestrator (Neon planner + Hydrogen executor) and records 5h + weekly quota
-    expect(done.orchestrator?.executor.alias).toBe("hydrogen");
+    // The default run starts the Orchestrator (Neon planner + Helium executor) and records 5h + weekly quota
+    expect(done.orchestrator?.executor).toMatchObject({ alias: "helium", id: "gemini-helium-high" });
     expect(done.quota?.atStart.map((w) => w.window)).toEqual(expect.arrayContaining(["weekly", "5h"]));
     const init = readFileSync(store.paths(task.id).events, "utf8")
       .split("\n")
@@ -170,12 +170,12 @@ describe.runIf(enabled)("Antigravity CLI (real account)", () => {
     expect(done.report?.findings.join(" ").toLowerCase()).toMatch(/log/);
   });
 
-  it("runs a quick lookup on Hydrogen", async () => {
+  it("runs a quick lookup on Helium alone", async () => {
     const task = await manager.delegate(
       request({
         workingDirectory: makeRepo(),
         mode: "read_only",
-        model: "hydrogen",
+        model: "helium",
         effort: "low",
         task: "Read the repository's README.md and, in findings, quote its first line exactly. Change nothing.",
         timeoutMinutes: 10,
@@ -183,7 +183,7 @@ describe.runIf(enabled)("Antigravity CLI (real account)", () => {
     );
     const done = await manager.waitFor(task.id, 10 * 60);
     expect(done.status).toBe("completed");
-    expect(done.model.id).toMatch(/hydrogen-low$/);
+    expect(done.model.id).toMatch(/helium-low$/);
     expect(done.report?.findings.length).toBeGreaterThan(0);
   });
 

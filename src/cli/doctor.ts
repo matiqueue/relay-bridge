@@ -2,13 +2,14 @@
 import { accessSync, constants, mkdirSync } from "node:fs";
 import { createApp } from "../app.js";
 import { toRelayError } from "../errors.js";
-import { playsRole } from "../providers/types.js";
+import { DEFAULT_EXECUTOR_ALIAS, DEFAULT_MODEL_ALIAS, playsRole } from "../providers/types.js";
 import { runCommand } from "../util/process.js";
 import { VERSION } from "../version.js";
 
 /**
  * `npm run doctor`: checks everything Relay Bridge needs, the way the MCP server will see it — Node, git, the
- * Antigravity CLI and its sign-in, the Hydrogen, Neon and Carbon models and their effort levels, and the data directory.
+ * Antigravity CLI and its sign-in, the Helium, Hydrogen, Neon and Carbon models and their effort levels, and the data
+ * directory.
  * Prints no secrets and no account details beyond what `agy models` lists.
  */
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -68,7 +69,7 @@ async function main(): Promise<number> {
         orchestrator.available,
         "  orchestrator",
         orchestrator.available
-          ? `${orchestrator.variants.map((v) => v.label).join(", ")} — default: planner neon, executor hydrogen`
+          ? `${orchestrator.variants.map((v) => v.label).join(", ")} — default: planner ${DEFAULT_MODEL_ALIAS}, executor ${DEFAULT_EXECUTOR_ALIAS}`
           : (orchestrator.note ?? "unavailable"),
       );
       if (!orchestrator.available) failures++;
