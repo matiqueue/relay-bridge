@@ -62,27 +62,30 @@ once, survives restarts, and hands back results Claude can check instead of trus
 
 By default a task runs Antigravity's **Orchestrator**: a **planner** plans, makes the design decisions and reviews the
 result, and an **executor** searches, edits, builds and tests, in one conversation. A strong planner with a fast
-executor gives high quality for fewer tokens. Without a choice it is planner Gemini 4 Neon + executor Gemini 4
-Hydrogen, Antigravity's own default pair.
+executor gives high quality for fewer tokens. Without a choice it is planner Gemini 4 Neon + executor Gemini Helium.
+(Antigravity's own default executor is still Hydrogen; Google recommends Helium, Hydrogen's successor, as the
+Orchestrator's executor, and it matches Hydrogen at `high` with far fewer tokens.)
 
 | Alias      | Model             | Roles                                | Good for                                                             |
 | ---------- | ----------------- | ------------------------------------ | -------------------------------------------------------------------- |
 | `neon`     | Gemini 4 Neon     | **default planner**, executor, alone | everyday complex work and standard coding                            |
 | `carbon`   | Gemini 4 Carbon   | planner, alone                       | the hardest problems: deep reasoning, architecture, demanding review |
 | `opus`     | Claude Opus 5.5   | planner only                         | hard planning and review from another vendor                         |
-| `hydrogen` | Gemini 4 Hydrogen | **default executor**, alone          | fast, routine, low-latency work                                      |
+| `helium`   | Gemini Helium     | **default executor**, alone          | fast, focused execution and routine work (Hydrogen's successor)      |
+| `hydrogen` | Gemini 4 Hydrogen | executor, alone                      | the previous fast model; prefer `helium`                             |
 | `sonnet`   | Claude Sonnet 5.5 | executor only                        | careful implementation from another vendor                           |
 
-`delegate_task` takes `model` (the planner, or the model that runs alone), `effort` (its effort), `executor`
-(`hydrogen`, `neon`, `sonnet`, or `none` to run `model` alone; the default is `hydrogen` for a planner and `none` for
-`hydrogen`) and `executor_effort` (default `high`). Claude models only ever run as Orchestrator roles: there they draw
-on the Gemini quota, while a standalone Claude model would draw on Antigravity's very small "Claude and GPT models"
-pool. Relay Bridge never picks them for you and never switches between Gemini and Claude on its own. Argon, Gemini 3.8
-Flash and GPT-OSS left Antigravity; `argon` is no longer accepted (tasks recorded on it stay readable; a revision of one
-names its model explicitly).
+`delegate_task` takes `model` (the planner, or the model that runs alone), `effort` (its effort), `executor` (`helium`,
+`hydrogen`, `neon`, `sonnet`, or `none` to run `model` alone; the default is `helium` for a planner and `none` for
+`helium` and `hydrogen`) and `executor_effort` (default `high`). Claude models only ever run as Orchestrator roles:
+there they draw on the Gemini quota, while a standalone Claude model would draw on Antigravity's very small "Claude and
+GPT models" pool. Relay Bridge never picks them for you and never switches between Gemini and Claude on its own. Argon,
+Gemini 3.8 Flash and GPT-OSS left Antigravity; `argon` is no longer accepted (tasks recorded on it stay readable; a
+revision of one names its model explicitly).
 
 The real model ids (for example `gemini-4-neon-high`) are **not hardcoded**: they are read from `agy models` and
-matched by vendor and family name in both the id and the display name, preferring the newest generation (the families
+matched by vendor and family name in both the id and the display name, with or without a version (`gemini-helium-high`
+has none), preferring the newest generation (the families
 are declared once, in `src/providers/antigravity/catalog.ts`). An Orchestrator run starts the variant named after its
 planner ("Orchestrator (Carbon)"), or "Orchestrator (Neon)" for a planner without one (Opus), and names both roles in
 the run's settings the way the CLI saves its own `/model` choice (`{"orchestrator": {"planner": "Gemini 4 Carbon
@@ -91,6 +94,7 @@ answered locally). On a current Google AI Pro account that gives:
 
 | Alias      | Efforts                          |
 | ---------- | -------------------------------- |
+| `helium`   | `low`, `medium`, `high`, `xhigh` |
 | `hydrogen` | `low`, `medium`, `high`, `xhigh` |
 | `neon`     | `low`, `medium`, `high`, `xhigh` |
 | `carbon`   | `low`, `medium`, `high`          |
@@ -99,14 +103,16 @@ answered locally). On a current Google AI Pro account that gives:
 
 `list_available_models` always shows what _your_ account has. A single model that is missing from the account may fall
 back to another Gemini single model, with a warning on the task; Orchestrator roles never fall back. Unsupported effort
-levels, roles a model cannot play (`opus` alone, `hydrogen` as a planner) and retired `argon` always fail explicitly
-(`EFFORT_UNSUPPORTED`, `INVALID_INPUT`, `MODEL_UNAVAILABLE`).
+levels, roles a model cannot play (`opus` alone, `helium` or `hydrogen` as a planner) and retired `argon` always fail
+explicitly (`EFFORT_UNSUPPORTED`, `INVALID_INPUT`, `MODEL_UNAVAILABLE`).
 
-A reasonable policy, which the lead adapts per task: quick, routine work → `hydrogen` alone, `low`/`medium`; typical
-work → the default pair; harder implementations → planner `neon` `high` + executor `neon`; complex bugs and
-architecture → planner `carbon` `high` + executor `neon`; a second vendor's planning or review → planner `opus`. Start
-lower when in doubt and move up with `request_task_revision` (it can switch the planner, the executor and both
-efforts) when the result shows the task needed it.
+A reasonable policy, which the lead adapts per task: quick, routine work → `helium` alone, `medium`; typical work → the
+default pair; intricate but well-specified implementations → executor `helium` at `xhigh`; implementations that need
+their own decisions → planner `neon` `high` + executor `neon`; complex bugs and architecture → planner `carbon` `high`
+
+- executor `neon`; a second vendor's planning or review → planner `opus`. Move up one step at a time with
+  `request_task_revision` (it can switch the planner, the executor and both efforts) when the result shows the task
+  needed it.
 
 ## Requirements
 
@@ -114,7 +120,7 @@ efforts) when the result shows the task needed it.
 - Node.js 22 or newer, git, and optionally the GitHub CLI (`gh`, signed in) for agents that open pull requests.
 - The [Antigravity CLI](https://antigravity.google/docs/getting-started) (`agy`), signed in once interactively.
   Relay Bridge uses your existing sign-in (the CLI reads it from the system keychain); **no API key and no extra
-  billing**. Hydrogen, Neon and Carbon require a plan that includes them (Google AI Pro or Ultra at the time of
+  billing**. Helium, Hydrogen, Neon and Carbon require a plan that includes them (Google AI Pro or Ultra at the time of
   writing).
 
 ## Install
@@ -143,8 +149,8 @@ Use the absolute path of your clone. Environment variables for the server go bef
 ### The Claude Code skill
 
 The server tells Claude what its tools do; the **`relay-bridge` skill** tells it how to work with them — when to
-delegate, `hydrogen`, `neon` or `carbon` and which effort, how to write a task, how to review and integrate the
-result. Install it once as a personal skill (a symlink, so it updates with the clone):
+delegate, which planner and executor (or single model) and which efforts, how to write a task, how to review and
+integrate the result. Install it once as a personal skill (a symlink, so it updates with the clone):
 
 ```bash
 npm run skill:install   # ~/.claude/skills/relay-bridge -> ./skills/relay-bridge

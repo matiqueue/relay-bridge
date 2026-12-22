@@ -33,7 +33,7 @@ effort levels, and the Orchestrator — the same way the MCP server sees them.
   model, with a warning on the task. Orchestrator roles never fall back: a missing planner or executor, or an account
   without the Orchestrator, is `MODEL_UNAVAILABLE`; run a single model with `executor: "none"` instead.
 - `INVALID_INPUT` for a model choice means a role the alias cannot play: `opus` only plans (give it an executor),
-  `hydrogen` cannot plan (use it alone or as the executor), `carbon` cannot execute.
+  `helium` and `hydrogen` cannot plan (use them alone or as the executor), `carbon` cannot execute.
 - `MODEL_UNAVAILABLE` also comes from revising a retired `argon` task without naming a new model.
 - `QUOTA_EXHAUSTED` from `list_available_models` means the Antigravity CLI hit a quota or rate limit while listing
   models. Tasks do not fail on quota: they wait (see Quota below). Older task records may still carry

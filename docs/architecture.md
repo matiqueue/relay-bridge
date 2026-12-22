@@ -65,21 +65,21 @@ interface AgentProvider {
 }
 ```
 
-Everything around it — validation, worktrees, the brief, persistence, supervision, timeouts, verification, the tools
-— is provider-neutral. Adding an executor (for example GitHub Copilot's CLI, once it can run a task headlessly and
-report events) means one more directory under `providers/`, one `register()` call in `app.ts`, and widening the
-`provider` enum of `delegate_task`. The aliases (`hydrogen`, `neon`, `carbon`, in `MODEL_ALIASES` in
-`src/providers/types.ts`) are Antigravity's today; another provider would bring its own and the alias enum would
-follow. What an alias means on Antigravity lives in `catalog.ts` as data: the vendor and family to look for in
-`agy models` ("Gemini 4 Neon (High)"; labels that put the version after the family, such as "Claude Opus 5.5 (High)",
-match too) and the aliases to fall back to when the account lacks it, always of the same vendor. Retired aliases
-(`argon`) are listed in `RETIRED_MODEL_ALIASES`: old task records keep them, a revision of such a task must name its
-model, and the successor is only suggested in the error.
+Everything around it — validation, worktrees, the brief, persistence, supervision, timeouts, verification, the tools —
+is provider-neutral. Adding an executor (for example GitHub Copilot's CLI, once it can run a task headlessly and report
+events) means one more directory under `providers/`, one `register()` call in `app.ts`, and widening the `provider` enum
+of `delegate_task`. The aliases (`helium`, `hydrogen`, `neon`, `carbon`, `opus`, `sonnet`, in `MODEL_ALIASES` in
+`src/providers/types.ts`) are Antigravity's today; another provider would bring its own and the alias enum would follow.
+What an alias means on Antigravity lives in `catalog.ts` as data: the vendor and family to look for in `agy models`
+("Gemini 4 Neon (High)"; labels that put the version after the family, such as "Claude Opus 5.5 (High)", and families
+without a version, such as "Gemini Helium (High)", match too) and the aliases to fall back to when the account lacks it,
+always of the same vendor. Retired aliases (`argon`) are listed in `RETIRED_MODEL_ALIASES`: old task records keep them,
+a revision of such a task must name its model, and the successor is only suggested in the error.
 
 ## Models and roles
 
 A task names `model` (the planner, or a model that runs alone), `executor` (or `none`) and an effort for each.
-`tasks/choice.ts` fills in the defaults — the Orchestrator with planner `neon` and executor `hydrogen` — and refuses
+`tasks/choice.ts` fills in the defaults — the Orchestrator with planner `neon` and executor `helium` — and refuses
 roles an alias cannot play (the tuples `SINGLE_ALIASES`, `PLANNER_ALIASES`, `EXECUTOR_ALIASES` in `providers/types.ts`),
 before the provider is asked. `resolveRun` then finds the account's variants: a single model may fall back to another
 single model of the same vendor; Orchestrator roles never fall back.

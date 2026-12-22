@@ -28,7 +28,7 @@ npm run check              # format:check, typecheck (TypeScript 7), lint (typed
 npm run test               # unit tests only (Vitest); a stand-in CLI (test/fixtures/fake-agy.mjs) and real git repos
 npm run test:integration   # real Antigravity CLI runs: needs a signed-in account, uses quota, takes minutes
 npm run build              # dist/
-npm run doctor             # checks agy, the account, Hydrogen/Neon/Carbon and the data directory
+npm run doctor             # checks agy, the account, Helium/Hydrogen/Neon/Carbon and the data directory
 npm run ui                 # the relay-bridge terminal UI: live flow of the agents and statistics (dist/cli/relay-bridge.js)
 npm run stats              # relay-bridge stats: local usage breakdown from ~/.relay-bridge/tasks (zero LLM tokens)
 npm run skill:install      # links skills/relay-bridge into ~/.claude/skills (test/skill.test.ts keeps it in sync)
@@ -41,13 +41,14 @@ npm run skill:install      # links skills/relay-bridge into ~/.claude/skills (te
 - **stdout is the MCP protocol.** Never write to it from the server; diagnostics go through `src/logger.ts` (stderr).
 - **No shell, ever.** Programs start through `runCommand`/`spawn` with argument arrays (`src/util/process.ts`).
 - **Roles, not just models.** A task runs Antigravity's Orchestrator by default (planner `neon` + executor
-  `hydrogen`); `model` is the planner or a single model, `executor` the executor or `none`. The roles each alias may
+  `helium`); `model` is the planner or a single model, `executor` the executor or `none`. The roles each alias may
   play are the tuples in `src/providers/types.ts` (`SINGLE_ALIASES`, `PLANNER_ALIASES`, `EXECUTOR_ALIASES`). Claude
   (`opus`, `sonnet`) only ever plays Orchestrator roles: never add a standalone Claude run or a fallback to Claude.
   The roles reach the CLI as `{"orchestrator": {"planner": <label>, "executor": <label>}}` in the run's settings.
 - **No hardcoded model ids.** Every alias is resolved from `agy models` (`src/providers/antigravity/models.ts`). The families are declared once, as data, in
-  `src/providers/antigravity/catalog.ts`: a new family is a catalog entry, never a new regular expression. When all
-  three are available on the account, each alias uses its own family strictly; if a requested alias is missing from
+  `src/providers/antigravity/catalog.ts`: a new family is a catalog entry, never a new regular expression. Families
+  may carry a version or not (`gemini-4-neon-high`, `gemini-helium-high`). When every family is available on the
+  account, each alias uses its own family strictly; if a requested alias is missing from
   `agy models` (e.g. only `hydrogen` is available), `resolveModel` falls back to an available alias of the same vendor
   and logs a warning on the task. `argon` is retired: never re-add it, and never map an old
   record's alias to another model silently (`RETIRED_MODEL_ALIASES` only names the successor in errors).
