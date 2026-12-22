@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.3](https://github.com/matiqueue/relay-bridge/compare/relay-bridge-v0.3.2...relay-bridge-v0.3.3) (2026-12-22)
+
+
+### Features
+
+* **providers:** add helium and make it the default executor ([d4a3704](https://github.com/matiqueue/relay-bridge/commit/d4a3704aad918a504febcf68bd5e0fd6d2dfa6a5)), closes [#52](https://github.com/matiqueue/relay-bridge/issues/52)
+
+
+### Bug Fixes
+
+* **providers:** match quota pools to families listed without a version ([59472f1](https://github.com/matiqueue/relay-bridge/commit/59472f1430be0f77be30e232d4a212ac983a024d)), closes [#52](https://github.com/matiqueue/relay-bridge/issues/52)
+
 ## [0.3.2](https://github.com/matiqueue/relay-bridge/compare/relay-bridge-v0.3.1...relay-bridge-v0.3.2) (2026-12-06)
 
 
