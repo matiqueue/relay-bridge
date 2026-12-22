@@ -8,8 +8,9 @@ import type { AliasResolution, ModelAlias, QuotaPool, QuotaSnapshot, QuotaWindow
  *     "buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.42,"reset_time":"2026-12-03T08:04:12Z"},
  *                {"id":"gemini-5h","window":"5h","disabled":true,"remaining_fraction":1}]}, …]}}}
  *
- * A pool is matched to the aliases whose family ("Gemini 4 Neon", "Claude Sonnet 5.5") its description lists; pool
- * names are never hardcoded. An untouched window reports the epoch as its reset time: that is no reset time.
+ * A pool is matched to the aliases whose family ("Gemini 4 Neon", "Claude Sonnet 5.5") its description lists, with
+ * or without the version (CLI 1.6 lists "Gemini Neon", "Gemini Helium"); pool names are never hardcoded. An
+ * untouched window reports the epoch as its reset time: that is no reset time.
  */
 const MEMBERS = /models within this group:\s*(.+)$/i;
 
@@ -47,9 +48,18 @@ function members(description: unknown): string[] {
     : [];
 }
 
+/** "Gemini 4 Neon" and "Gemini Neon" → "gemini neon"; "Claude Sonnet 5.5" → "claude sonnet". */
+function withoutVersion(name: string): string {
+  return name
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((word) => word && !/^\d+(?:\.\d+)*$/.test(word))
+    .join(" ");
+}
+
 function aliasesIn(models: readonly string[], aliases: readonly AliasResolution[]): ModelAlias[] {
-  const names = new Set(models.map((name) => name.toLowerCase()));
-  return aliases.filter((a) => a.family !== undefined && names.has(a.family.toLowerCase())).map((a) => a.alias);
+  const names = new Set(models.map(withoutVersion));
+  return aliases.filter((a) => a.family !== undefined && names.has(withoutVersion(a.family))).map((a) => a.alias);
 }
 
 function windows(buckets: unknown): QuotaWindow[] {
