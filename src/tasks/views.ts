@@ -109,7 +109,7 @@ function nextStep(record: TaskRecord): string {
       return "The agent stopped waiting for input. Read get_agent_result and answer with request_task_revision.";
     case "failed":
       if (record.outcome?.errorCode === "QUOTA_EXHAUSTED") {
-        return "Quota or rate limit was exhausted. Wait for quota to reset, lower concurrency/effort, or retry with another available model (e.g. hydrogen) via request_task_revision.";
+        return "Quota or rate limit was exhausted. Wait for quota to reset, lower concurrency/effort, or retry with another available model (e.g. helium) via request_task_revision.";
       }
       return "Ended without completing. get_agent_result shows what was done; request_task_revision can continue it.";
     case "timed_out":

@@ -53,13 +53,15 @@ const absolutePath = z.string().min(1).max(4096);
 const SERVER_INSTRUCTIONS = `Relay Bridge lets you (the lead) delegate real repository work to the models of the Google Antigravity CLI.
 Delegated tasks run asynchronously in their own git worktree and branch (or read-only), and end with a structured report plus facts Relay Bridge verified itself (branch, commits, files, push, pull request).
 Workflow: list_available_models once per session → delegate_task (returns a task_id at once) → keep working → check_agent_status (wait_seconds to wait) → get_agent_result → review the diff and checks yourself → request_task_revision for changes → integrate yourself.
-Models: by default a task runs Antigravity's Orchestrator: a planner ("model": "neon" by default, "carbon" for the hardest problems, or "opus") plans, decides and reviews, and an executor ("executor": "hydrogen" by default, "neon", or "sonnet") searches, edits, builds and tests, in one conversation. "executor": "none" runs one model alone: "hydrogen" for fast, routine work, "neon" or "carbon". Claude (opus, sonnet) only ever runs as an Orchestrator role, which draws on the Gemini quota. No other model is ever used, and Relay Bridge never switches between Gemini and Claude on its own. Pick the models and both efforts per task.
+Models: by default a task runs Antigravity's Orchestrator: a planner ("model": "neon" by default, "carbon" for the hardest problems, or "opus") plans, decides and reviews, and an executor ("executor": "helium" by default, "hydrogen", "neon", or "sonnet") searches, edits, builds and tests, in one conversation. "executor": "none" runs one model alone: "helium" for fast, routine work, "hydrogen", "neon" or "carbon". Claude (opus, sonnet) only ever runs as an Orchestrator role, which draws on the Gemini quota. No other model is ever used, and Relay Bridge never switches between Gemini and Claude on its own. Pick the models and both efforts per task.
 You stay responsible for architecture, review and integration: delegated agents never merge, never push to integration branches and never force-push.`;
 
 /** When to choose which alias; typed per alias, so a new alias cannot ship without guidance. */
 const MODEL_GUIDANCE: Readonly<Record<ModelAlias, string>> = {
+  helium:
+    "The default executor, and the single model for fast, routine work: mechanical or repetitive edits, renames, formatting, version bumps, small fixes with a known cause, tests for clear code, quick read-only questions about a codebase. Hydrogen's successor: the same quality as hydrogen at high for fewer tokens, and stronger at xhigh. Executor or alone, never a planner. As executor usually high, xhigh for intricate but well-specified implementations; alone medium (its medium is stronger than hydrogen's). Move to neon when the task needs real design or debugging.",
   hydrogen:
-    "Fast, routine work and operations that need low latency: mechanical or repetitive edits, renames, formatting, version bumps, small fixes with a known cause, quick read-only lookups and summaries. Usually low/medium. Move to neon when the task turns out to need real design or debugging.",
+    "The previous fast model, superseded by helium: prefer helium for the same work. Executor or alone. Usually low/medium; one level higher to match helium at medium.",
   neon: "Default. Everyday complex work and standard coding: features, components, endpoints, refactors, tests, typical bugs, docs, configuration analysis, migrations. low/medium for simple work, medium/high for typical work, high/xhigh for harder implementations across many files.",
   carbon:
     "The hardest problems: deep reasoning, architecture planning, complex bugs (concurrency, hard-to-reproduce failures), intricate algorithms, long verification and demanding code review. Usually high (its highest level). Reserve it for work neon cannot do well: quota is shared.",
@@ -69,7 +71,7 @@ const MODEL_GUIDANCE: Readonly<Record<ModelAlias, string>> = {
 };
 
 const ORCHESTRATOR_GUIDANCE =
-  "The default: planner neon + executor hydrogen covers most work at a lower cost than a single strong model. A harder task: planner carbon (or opus) with executor neon. Fully specified, mechanical work: executor hydrogen at medium. executor: none runs the model alone, for example hydrogen for a quick lookup. effort is the planner's (or the single model's), executor_effort the executor's (default high).";
+  "The default: planner neon + executor helium covers most work at a lower cost than a single strong model. An intricate but well-specified implementation: executor helium at xhigh. An implementation that needs its own decisions: executor neon. A harder task: planner carbon (or opus) with executor neon. executor: none runs the model alone, for example helium for a quick lookup. effort is the planner's (or the single model's), executor_effort the executor's (default high). When a revision switches models, the new model does not inherit the previous one's reasoning: state what is done and what is left in the instructions.";
 
 export function createServer(manager: TaskManager, store: TaskStore, providers: ProviderRegistry): McpServer {
   const server = new McpServer({ name: "relay-bridge", version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
@@ -79,7 +81,7 @@ export function createServer(manager: TaskManager, store: TaskStore, providers: 
     {
       title: "List available models",
       description:
-        "Lists the models Relay Bridge can delegate to, discovered live from the signed-in Antigravity account: each alias with its roles (single: runs alone; planner and executor: the Orchestrator's roles), its vendor, the real model ids and the effort levels it supports (confirmed with the CLI), and whether the Orchestrator is available with its default pair (planner neon, executor hydrogen). Also reports whether an alias is unavailable on the account. Cached for a few minutes; refresh: true forces a new lookup.",
+        "Lists the models Relay Bridge can delegate to, discovered live from the signed-in Antigravity account: each alias with its roles (single: runs alone; planner and executor: the Orchestrator's roles), its vendor, the real model ids and the effort levels it supports (confirmed with the CLI), and whether the Orchestrator is available with its default pair (planner neon, executor helium). Also reports whether an alias is unavailable on the account. Cached for a few minutes; refresh: true forces a new lookup.",
       inputSchema: {
         refresh: z.boolean().optional().describe("Bypass the cache and ask the CLI again."),
       },
@@ -131,7 +133,7 @@ execution_mode:
 - "modify": works in a new git worktree on its own branch (isolation "worktree", default) created from base_ref (default: the current branch), runs the project's checks and commits (commit: true by default). Set push: true to push the branch, open_pull_request: true to also open a draft PR. Your own checkout is not touched. Pass branch to follow the repository's branch naming convention; otherwise relay/<task-id>-<slug> is used.
 - "read_only": analysis, review, research. The repository is mounted read-only in the agent's sandbox; the answers come back in the report's findings. Works in any directory, git or not.
 reference_directories: other repositories or folders the agent may read (never write), e.g. a repository whose configuration it should study.
-Models: by default the Orchestrator runs with planner "neon" and executor "hydrogen". Choose the planner with model ("neon", "carbon" for the hardest problems, "opus") and the executor with executor ("hydrogen", "neon", "sonnet"), or executor "none" to run model alone ("hydrogen" fast and routine, "neon", "carbon"). effort is the planner's or the single model's, executor_effort the executor's; both must be supported (list_available_models).`,
+Models: by default the Orchestrator runs with planner "neon" and executor "helium". Choose the planner with model ("neon", "carbon" for the hardest problems, "opus") and the executor with executor ("helium", "hydrogen", "neon", "sonnet"), or executor "none" to run model alone ("helium" fast and routine, "hydrogen", "neon", "carbon"). effort is the planner's or the single model's, executor_effort the executor's; both must be supported (list_available_models).`,
       inputSchema: {
         provider: z
           .enum(["antigravity"])
@@ -141,19 +143,19 @@ Models: by default the Orchestrator runs with planner "neon" and executor "hydro
           .enum(TASK_MODEL_ALIASES)
           .default(DEFAULT_MODEL_ALIAS)
           .describe(
-            "The Orchestrator's planner (neon: default, carbon: hardest problems, opus), or the model that runs alone with executor none (hydrogen, neon, carbon).",
+            "The Orchestrator's planner (neon: default, carbon: hardest problems, opus), or the model that runs alone with executor none (helium, hydrogen, neon, carbon).",
           ),
         effort: z
           .enum(EFFORTS)
           .default("medium")
           .describe(
-            "The planner's (or the single model's) reasoning effort; must be supported by it (hydrogen and neon: up to xhigh; carbon and opus: up to high on current accounts).",
+            "The planner's (or the single model's) reasoning effort; must be supported by it (helium, hydrogen and neon: up to xhigh; carbon and opus: up to high on current accounts).",
           ),
         executor: z
           .enum([...EXECUTOR_ALIASES, NO_EXECUTOR])
           .optional()
           .describe(
-            'The Orchestrator\'s executor: hydrogen (default for a planner), neon or sonnet; "none" runs model alone (the default for hydrogen).',
+            'The Orchestrator\'s executor: helium (default for a planner), hydrogen, neon or sonnet; "none" runs model alone (the default for helium and hydrogen).',
           ),
         executor_effort: z
           .enum(EFFORTS)

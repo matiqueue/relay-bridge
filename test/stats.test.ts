@@ -179,7 +179,7 @@ describe("computeStats and formatStatsTable", () => {
   it("handles an empty history cleanly", () => {
     const stats = computeStats([], { now: new Date("2026-11-25T12:00:00.000Z") });
     expect(stats.totalTasks).toBe(0);
-    expect(stats.models.map((m) => m.alias)).toEqual(["hydrogen", "neon", "carbon"]);
+    expect(stats.models.map((m) => m.alias)).toEqual(["helium", "hydrogen", "neon", "carbon"]);
     const table = formatStatsTable(stats, "0.2.0");
     expect(table).toContain("Relay Bridge 0.2.0 — usage (all time)");
     expect(table).toContain("No delegated tasks found");
@@ -409,6 +409,7 @@ describe("computeStats and formatStatsTable", () => {
     const single = makeRecord({ id: "rb-20261201-single", alias: "carbon" });
     const stats = computeStats([pair, single]);
     expect(stats.models.map((m) => [m.alias, m.tasks])).toEqual([
+      ["helium", 0],
       ["hydrogen", 0],
       ["neon", 0],
       ["carbon", 1],

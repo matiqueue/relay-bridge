@@ -33,6 +33,33 @@ gemini-3.8-flash-high\tGemini 3.8 Flash (High)
 claude-opus-5-5-high\tClaude Opus 5.5 (High)
 `;
 
+// `agy models` of a current account (1.6.0): labels without the version, and Helium without a version in its id too
+const LISTING_1_6 = `Fetching available models...
+gemini-4-neon-high\tGemini Neon (High)
+gemini-4-neon-xhigh\tGemini Neon (XHigh)
+gemini-4-neon-medium\tGemini Neon (Medium)
+gemini-4-neon-low\tGemini Neon (Low)
+gemini-4-carbon-medium\tGemini Carbon (Medium)
+gemini-4-carbon-high\tGemini Carbon (High)
+gemini-4-carbon-low\tGemini Carbon (Low)
+gemini-helium-high\tGemini Helium (High)
+gemini-helium-xhigh\tGemini Helium (XHigh)
+gemini-helium-medium\tGemini Helium (Medium)
+gemini-helium-low\tGemini Helium (Low)
+gemini-4-hydrogen-high\tGemini Hydrogen (High)
+gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)
+gemini-4-hydrogen-medium\tGemini Hydrogen (Medium)
+gemini-4-hydrogen-low\tGemini Hydrogen (Low)
+gemini-pro-orchestrator-neon\tOrchestrator (Neon)
+gemini-pro-orchestrator\tOrchestrator (Carbon)
+claude-opus-5-5-low\tClaude Opus 5.5 (Low)
+claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)
+claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)
+claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)
+`;
+
 describe("parseModelList", () => {
   it("reads ids and labels and skips the progress line", () => {
     const models = parseModelList(LISTING);
@@ -92,6 +119,40 @@ describe("resolveAlias", () => {
     const neon = resolveAlias(mixed, "neon");
     expect(neon.family).toBe("Gemini 5 Neon");
     expect(neon.efforts).toEqual(["medium"]);
+  });
+
+  it("matches a family whose ids and labels carry no version (Helium)", () => {
+    const helium = resolveAlias(parseModelList(LISTING_1_6), "helium");
+    expect(helium.available).toBe(true);
+    expect(helium.family).toBe("Gemini Helium");
+    expect(helium.efforts).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(helium.variants.map((v) => v.modelId)).toEqual([
+      "gemini-helium-low",
+      "gemini-helium-medium",
+      "gemini-helium-high",
+      "gemini-helium-xhigh",
+    ]);
+    expect(helium.variants[2]?.label).toBe("Gemini Helium (High)");
+    // Hydrogen's ids still carry the version even where 1.6.0's labels drop it
+    expect(resolveAlias(parseModelList(LISTING_1_6), "hydrogen").family).toBe("Gemini 4 Hydrogen");
+    expect(resolveAlias(models, "helium").available).toBe(false);
+  });
+
+  it("prefers a versioned generation over an unversioned one, and matches unversioned labels", () => {
+    const mixed = parseModelList(
+      "gemini-helium-high\tGemini Helium (High)\ngemini-2-helium-medium\tGemini 2 Helium (Medium)\n",
+    );
+    expect(resolveAlias(mixed, "helium")).toMatchObject({ family: "Gemini 2 Helium", efforts: ["medium"] });
+    expect(resolveAlias(parseModelList("helium-preview\tGemini Helium (Low)\n"), "helium").variants).toEqual([
+      { modelId: "helium-preview", label: "Gemini Helium (Low)", effort: "low" },
+    ]);
+  });
+
+  it("uses every model a 1.6.0 account lists", () => {
+    const current = parseModelList(LISTING_1_6);
+    const used = MODEL_ALIASES.map((alias) => resolveAlias(current, alias));
+    expect(used.every((r) => r.available)).toBe(true);
+    expect(otherModels(current, used, resolveOrchestrator(current))).toEqual([]);
   });
 
   it("matches by label when the id format changes", () => {

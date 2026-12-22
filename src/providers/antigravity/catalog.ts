@@ -6,9 +6,9 @@ import type { ModelAlias } from "../types.js";
  * regular expression. Nothing here is a model id — ids always come from `agy models`.
  */
 export interface ModelFamily {
-  /** The first word of the CLI's label: "Gemini" in "Gemini 4 Neon (High)", "Claude" in "Claude Opus 5.5 (High)". */
+  /** The first word of the CLI's label: "Gemini" in "Gemini Neon (High)", "Claude" in "Claude Opus 5.5 (High)". */
   readonly vendor: string;
-  /** The family's name in the label: "Neon", "Sonnet". */
+  /** The family's name in the label: "Neon", "Helium", "Sonnet". */
   readonly family: string;
   /**
    * Single models tried in order when this one is missing from the account, always of the same vendor. Orchestrator
@@ -18,9 +18,11 @@ export interface ModelFamily {
 }
 
 export const MODEL_CATALOG: Readonly<Record<ModelAlias, ModelFamily>> = {
-  hydrogen: { vendor: "Gemini", family: "Hydrogen", fallbacks: ["neon", "carbon"] },
-  neon: { vendor: "Gemini", family: "Neon", fallbacks: ["hydrogen", "carbon"] },
-  carbon: { vendor: "Gemini", family: "Carbon", fallbacks: ["neon", "hydrogen"] },
+  // Hydrogen's successor; its ids and labels carry no version ("gemini-helium-high", "Gemini Helium (High)")
+  helium: { vendor: "Gemini", family: "Helium", fallbacks: ["hydrogen", "neon", "carbon"] },
+  hydrogen: { vendor: "Gemini", family: "Hydrogen", fallbacks: ["helium", "neon", "carbon"] },
+  neon: { vendor: "Gemini", family: "Neon", fallbacks: ["helium", "hydrogen", "carbon"] },
+  carbon: { vendor: "Gemini", family: "Carbon", fallbacks: ["neon", "helium", "hydrogen"] },
   // Orchestrator roles only (planner and executor): standalone, Claude draws on a pool too small to work with
   opus: { vendor: "Claude", family: "Opus", fallbacks: [] },
   sonnet: { vendor: "Claude", family: "Sonnet", fallbacks: [] },

@@ -21,7 +21,8 @@ const flag = (name) => {
 const emit = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// The shape of a current account's `agy models` (1.5.16): Argon and the orchestrators are listed but never used
+// The shape of a current account's `agy models` (1.5.16, plus Helium as 1.6.0 lists it: no version in its id or
+// label): Argon and the orchestrators are listed but never used
 const MODELS = [
   ["gemini-4-neon-high", "Gemini 4 Neon (High)"],
   ["gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"],
@@ -38,6 +39,10 @@ const MODELS = [
   ["gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"],
   ["gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"],
   ["gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"],
+  ["gemini-helium-high", "Gemini Helium (High)"],
+  ["gemini-helium-xhigh", "Gemini Helium (XHigh)"],
+  ["gemini-helium-medium", "Gemini Helium (Medium)"],
+  ["gemini-helium-low", "Gemini Helium (Low)"],
   ["gemini-pro-orchestrator-neon", "Orchestrator (Neon)"],
   ["gemini-pro-orchestrator", "Orchestrator (Carbon)"],
   ["gemini-pro-orchestrator-argon", "Orchestrator (Argon)"],
@@ -69,7 +74,7 @@ if (args[0] === "models") {
   for (const [id, label] of MODELS) {
     if (process.env.FAKE_AGY_NO_CARBON === "1" && id.includes("carbon")) continue;
     if (process.env.FAKE_AGY_ONLY_HYDROGEN === "1" && !id.includes("hydrogen")) continue;
-    if (process.env.FAKE_AGY_NO_MODELS === "1" && /hydrogen|neon|carbon|opus|sonnet/.test(id)) continue;
+    if (process.env.FAKE_AGY_NO_MODELS === "1" && /helium|hydrogen|neon|carbon|opus|sonnet/.test(id)) continue;
     if (process.env.FAKE_AGY_NO_ORCHESTRATOR === "1" && id.includes("orchestrator")) continue;
     if (process.env.FAKE_AGY_NO_CLAUDE === "1" && id.startsWith("claude-")) continue;
     process.stdout.write(`${id}\t${label}\n`);
@@ -100,7 +105,7 @@ const emitUsage = () => {
           {
             name: "Gemini Models",
             description:
-              "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon)",
+              "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini 4 Hydrogen, Gemini Helium, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon)",
             buckets: [bucket("gemini-weekly", "weekly", geminiRemaining()), bucket("gemini-5h", "5h", 1)],
           },
           {
