@@ -13,25 +13,34 @@
  * tests, in one conversation. `opus` and `sonnet` (Claude) only ever play Orchestrator roles: there they draw on the
  * Gemini quota, while standalone Claude models draw on a pool too small to work with.
  */
-export const MODEL_ALIASES = ["hydrogen", "neon", "carbon", "opus", "sonnet"] as const;
+export const MODEL_ALIASES = ["helium", "hydrogen", "neon", "carbon", "opus", "sonnet"] as const;
 export type ModelAlias = (typeof MODEL_ALIASES)[number];
 
-/** Single models, lightest first: `hydrogen` fast and routine, `neon` everyday work, `carbon` the hardest problems. */
-export const SINGLE_ALIASES = ["hydrogen", "neon", "carbon"] as const satisfies readonly ModelAlias[];
+/**
+ * Single models, lightest first: `helium` fast and routine (Hydrogen's successor), `hydrogen` the previous fast model,
+ * `neon` everyday work, `carbon` the hardest problems.
+ */
+export const SINGLE_ALIASES = ["helium", "hydrogen", "neon", "carbon"] as const satisfies readonly ModelAlias[];
 /** The Orchestrator's planners. */
 export const PLANNER_ALIASES = ["neon", "carbon", "opus"] as const satisfies readonly ModelAlias[];
 /** The Orchestrator's executors. */
-export const EXECUTOR_ALIASES = ["hydrogen", "neon", "sonnet"] as const satisfies readonly ModelAlias[];
+export const EXECUTOR_ALIASES = ["helium", "hydrogen", "neon", "sonnet"] as const satisfies readonly ModelAlias[];
 export type ExecutorAlias = (typeof EXECUTOR_ALIASES)[number];
 /** What a task's `model` names: a single model or a planner. */
-export const TASK_MODEL_ALIASES = ["hydrogen", "neon", "carbon", "opus"] as const satisfies readonly ModelAlias[];
+export const TASK_MODEL_ALIASES = [
+  "helium",
+  "hydrogen",
+  "neon",
+  "carbon",
+  "opus",
+] as const satisfies readonly ModelAlias[];
 export type TaskModelAlias = (typeof TASK_MODEL_ALIASES)[number];
 /** `executor: "none"` runs `model` alone. */
 export const NO_EXECUTOR = "none";
 
-/** Without a choice a task runs the Orchestrator's default pair: Neon plans, Hydrogen executes. */
+/** Without a choice a task runs the Orchestrator's default pair: Neon plans, Helium executes. */
 export const DEFAULT_MODEL_ALIAS: TaskModelAlias = "neon";
-export const DEFAULT_EXECUTOR_ALIAS: ExecutorAlias = "hydrogen";
+export const DEFAULT_EXECUTOR_ALIAS: ExecutorAlias = "helium";
 export const DEFAULT_EXECUTOR_EFFORT: Effort = "high";
 
 export function isTaskModelAlias(value: string): value is TaskModelAlias {

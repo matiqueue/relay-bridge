@@ -267,7 +267,7 @@ describe("models", () => {
     }
   });
 
-  it("runs the Orchestrator by default: Neon plans, Hydrogen executes", async () => {
+  it("runs the Orchestrator by default: Neon plans, Helium executes", async () => {
     const record = tempDir();
     process.env.FAKE_AGY_RECORD_DIR = record;
     try {
@@ -278,9 +278,9 @@ describe("models", () => {
         id: "gemini-pro-orchestrator-neon",
         label: "Orchestrator (Neon)",
         executor: {
-          alias: "hydrogen",
-          id: "gemini-4-hydrogen-high",
-          label: "Gemini 4 Hydrogen (High)",
+          alias: "helium",
+          id: "gemini-helium-high",
+          label: "Gemini Helium (High)",
           effort: "high",
         },
       });
@@ -288,7 +288,7 @@ describe("models", () => {
       const args = firstRunArgs(record);
       expect(args[args.indexOf("--model") + 1]).toBe("gemini-pro-orchestrator-neon");
       expect(settingsOf(args)).toMatchObject({
-        orchestrator: { planner: "Gemini 4 Neon (Medium)", executor: "Gemini 4 Hydrogen (High)" },
+        orchestrator: { planner: "Gemini 4 Neon (Medium)", executor: "Gemini Helium (High)" },
       });
     } finally {
       delete process.env.FAKE_AGY_RECORD_DIR;
@@ -332,6 +332,9 @@ describe("models", () => {
     ).toBe("INVALID_INPUT");
     expect(
       await codeOf(() => manager.delegate(request({ workingDirectory: repo, model: "hydrogen", executor: "neon" }))),
+    ).toBe("INVALID_INPUT");
+    expect(
+      await codeOf(() => manager.delegate(request({ workingDirectory: repo, model: "helium", executor: "helium" }))),
     ).toBe("INVALID_INPUT");
     expect(
       await codeOf(() =>
@@ -412,6 +415,44 @@ it("runs hydrogen on its own variant", async () => {
   const task = await manager.delegate(request({ workingDirectory: makeRepo(), model: "hydrogen", effort: "low" }));
   expect(task.model).toEqual({ alias: "hydrogen", id: "gemini-4-hydrogen-low", label: "Gemini 4 Hydrogen (Low)" });
   expect((await manager.waitFor(task.id, 20)).status).toBe("completed");
+});
+
+it("runs helium alone on its own variant, which carries no version", async () => {
+  const { manager } = await harness();
+  const task = await manager.delegate(request({ workingDirectory: makeRepo(), model: "helium", effort: "medium" }));
+  expect(task.model).toEqual({ alias: "helium", id: "gemini-helium-medium", label: "Gemini Helium (Medium)" });
+  expect(task.orchestrator).toBeUndefined();
+  expect((await manager.waitFor(task.id, 20)).status).toBe("completed");
+});
+
+it("keeps a parent's hydrogen executor in a revision now that helium is the default", async () => {
+  const record = tempDir();
+  const { manager } = await harness();
+  const first = await manager.waitFor(
+    (await manager.delegate(request({ workingDirectory: makeRepo(), executor: "hydrogen" }))).id,
+    20,
+  );
+  expect(first.orchestrator?.executor.alias).toBe("hydrogen");
+  process.env.FAKE_AGY_RECORD_DIR = record;
+  try {
+    const revision = await manager.revise({
+      taskId: first.id,
+      instructions: "Add one more change on top. [[fake:commit]]",
+      model: undefined,
+      effort: undefined,
+      continueConversation: true,
+      push: undefined,
+      openPullRequest: undefined,
+      timeoutMinutes: undefined,
+    });
+    expect(revision.orchestrator?.executor).toMatchObject({ alias: "hydrogen", label: "Gemini 4 Hydrogen (High)" });
+    expect((await manager.waitFor(revision.id, 20)).status).toBe("completed");
+    expect(settingsOf(firstRunArgs(record))).toMatchObject({
+      orchestrator: { planner: "Gemini 4 Neon (Medium)", executor: "Gemini 4 Hydrogen (High)" },
+    });
+  } finally {
+    delete process.env.FAKE_AGY_RECORD_DIR;
+  }
 });
 
 it("asks for a model when revising a task recorded on the retired argon alias", async () => {
@@ -817,7 +858,7 @@ describe("revisions and clean-up", () => {
       // The revision keeps the parent's pair; only the planner's effort changed
       expect(args[args.indexOf("--model") + 1]).toBe("gemini-pro-orchestrator-neon");
       expect(settingsOf(args)).toMatchObject({
-        orchestrator: { planner: "Gemini 4 Neon (High)", executor: "Gemini 4 Hydrogen (High)" },
+        orchestrator: { planner: "Gemini 4 Neon (High)", executor: "Gemini Helium (High)" },
       });
     } finally {
       delete process.env.FAKE_AGY_RECORD_DIR;

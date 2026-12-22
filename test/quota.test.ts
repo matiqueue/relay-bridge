@@ -87,6 +87,38 @@ describe("parseUsage", () => {
     ]);
   });
 
+  it("maps families listed without their version (CLI 1.6.0) to the aliases, Helium included", () => {
+    const current = JSON.stringify({
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              description:
+                "Models within this group: Gemini Neon, Gemini Carbon, Gemini Helium, Gemini Hydrogen, Orchestrator (Neon), Orchestrator (Carbon)",
+              buckets: [{ id: "gemini-weekly", window: "weekly", remaining_fraction: 1 }],
+            },
+            {
+              name: "Claude and GPT models",
+              description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+              buckets: [{ id: "3p-weekly", window: "weekly", remaining_fraction: 1 }],
+            },
+          ],
+        },
+      },
+    });
+    const aliases = [
+      resolution("helium", "Gemini Helium"),
+      resolution("hydrogen", "Gemini 4 Hydrogen"),
+      resolution("neon", "Gemini 4 Neon"),
+      resolution("carbon", "Gemini 4 Carbon"),
+      resolution("opus", "Claude Opus 5.5"),
+    ];
+    const pools = parseUsage(current, aliases, "now")?.pools;
+    expect(pools?.map((p) => p.aliases)).toEqual([["helium", "hydrogen", "neon", "carbon"], ["opus"]]);
+  });
+
   it("returns nothing for output that is not the usage command", () => {
     expect(parseUsage("not json", ALIASES, "now")).toBeUndefined();
     expect(parseUsage('{"command":{"name":"effort","data":{}}}', ALIASES, "now")).toBeUndefined();

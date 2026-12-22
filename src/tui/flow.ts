@@ -746,7 +746,7 @@ function scanner(canvas: Canvas, x: number, y: number, w: number, frame: number)
   });
 }
 
-/** "◇ Neon high ─•─▶ ◆ Hydrogen high" for an Orchestrator pair; "● Carbon high · alone" for a single model. */
+/** "◇ Neon high ─•─▶ ◆ Helium high" for an Orchestrator pair; "● Carbon high · alone" for a single model. */
 function roles(
   canvas: Canvas,
   x: number,
